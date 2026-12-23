@@ -1,192 +1,209 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Free OSS credits — Codex &amp; Claude for open-source maintainers · blacktoshi</title>
-<meta name="description" content="OpenAI and Anthropic run official programs giving free access to open-source maintainers. Three steps, then the official forms. No signup here, no bullshit.">
-<meta name="theme-color" content="#0b0906">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230c0a08'/%3E%3Cpath d='M18 14v36M18 32l16-18M24 30l18 20' stroke='%23ffb020' stroke-width='7' stroke-linecap='round' fill='none'/%3E%3C/svg%3E">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@1&display=swap" rel="stylesheet">
+<title>Free OSS credits — Codex &amp; Claude for open source · Kancil</title>
+<meta name="description" content="OpenAI and Anthropic run official programs that give free credits to people who maintain open-source projects. Three honest steps, then the official application forms.">
+<meta property="og:title" content="Free OSS credits — official Codex & Claude programs">
+<meta property="og:description" content="Maintain a real open-source project, apply through the official forms, get credits decided by OpenAI and Anthropic.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://jacksonsaifudin.github.io/kancil/ultra/">
+<meta property="og:image" content="https://jacksonsaifudin.github.io/kancil/og.svg">
+<link rel="icon" type="image/png" href="data:image/png;base64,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">
 <script>document.documentElement.classList.add("js")</script>
-<style>:root{--bg:#0b0906;--band:#0e0b07;--panel:#15100a;--panel2:#1a130b;--line:#2b2013;--line2:#453218;--text:#f7efe3;--muted:#cdbb9f;--faint:#b09a78;--amber:#ffb020;--ember:#ff6a00;--red:#ff6a5e;--green:#93d68c;--ease:cubic-bezier(.22,1,.36,1);--max:1160px}*{box-sizing:border-box}html{scroll-behavior:smooth;overflow-x:clip}body{margin:0;background:var(--bg);color:var(--text);font:400 17px/1.65 "Sora",-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased;overflow-x:clip;font-variant-numeric:tabular-nums}::selection{background:var(--amber);color:#1a1000}a{color:var(--amber)}:focus-visible{outline:3px solid var(--amber);outline-offset:3px;border-radius:6px}.skip{position:absolute;left:16px;top:-64px;z-index:60;background:var(--amber);color:#1a1000;font-weight:700;padding:10px 16px;border-radius:10px;text-decoration:none;transition:transform .25s var(--ease)}.skip:focus{transform:translateY(76px)}.wrap{max-width:var(--max);margin:0 auto;padding:0 24px;width:100%}.progress{position:fixed;inset:0 auto auto 0;height:3px;width:100%;background:linear-gradient(90deg,var(--ember),var(--amber));transform:scaleX(0);transform-origin:0 50%;z-index:50}@supports (animation-timeline:scroll()){.progress{animation:prog linear both;animation-timeline:scroll(root)}@keyframes prog{to{transform:scaleX(1)}}.glow{animation:drift linear both;animation-timeline:scroll(root);animation-range:0 900px}@keyframes drift{to{transform:translateY(130px)}}.cue{animation:cuefade linear both;animation-timeline:scroll(root);animation-range:0 260px}@keyframes cuefade{to{opacity:0}}}.screen{min-height:100svh;display:flex;flex-direction:column;position:relative;overflow:clip}.screen::before{content:"";position:absolute;inset:0;background-image:linear-gradient(rgba(255,176,32,.045) 1px,transparent 1px),linear-gradient(90deg,rgba(255,176,32,.045) 1px,transparent 1px);background-size:76px 76px;-webkit-mask-image:radial-gradient(760px 520px at 32% 42%,#000 30%,transparent 78%);mask-image:radial-gradient(760px 520px at 32% 42%,#000 30%,transparent 78%)}.glow{position:absolute;width:560px;height:560px;border-radius:50%;top:-240px;right:-140px;background:radial-gradient(circle,rgba(255,122,0,.20),rgba(255,122,0,0) 65%);pointer-events:none}.mast{padding:24px 24px 0;text-align:center;position:relative}.logo{display:inline-flex;flex-direction:column;align-items:center;gap:9px;text-decoration:none;color:var(--text);-webkit-tap-highlight-color:transparent}.logo-float{display:flex;align-items:center;gap:20px;animation:float 6s ease-in-out infinite;will-change:transform}@keyframes float{0%,100%{transform:translateY(0)}50%{transform:translateY(-5px)}}.logo-mark{position:relative;width:54px;height:54px;flex:none;transform:rotateY(-14deg) rotateX(6deg);transform-style:preserve-3d}.logo-mark::before{content:"";position:absolute;inset:0;border-radius:16px;background:linear-gradient(145deg,#3a2410,#160d06);transform:translateZ(-10px) translate(5px,6px);box-shadow:0 18px 34px rgba(0,0,0,.55)}.logo-mark svg{display:block;width:54px;height:54px;position:relative}.logo-word{position:relative;overflow:hidden;font-size:clamp(42px,6vw,56px);font-weight:800;letter-spacing:.14em;line-height:1.08;padding-right:.14em;background:linear-gradient(180deg,#ffe9b8 0%,#ffb020 45%,#ff7a00 100%);-webkit-background-clip:text;background-clip:text;color:transparent}.logo-word::before{content:attr(data-text);position:absolute;inset:0;padding-right:.14em;color:transparent;z-index:-1;text-shadow:1px 1px 0 #8a4a00,2px 2px 0 #7c4200,3px 3px 0 #6e3a00,4px 4px 0 #5f3200,5px 5px 0 #502a00,6px 6px 0 #412200,7px 7px 0 #331b00,8px 10px 22px rgba(0,0,0,.6)}.logo-word::after{content:"";position:absolute;top:-20%;bottom:-20%;left:0;width:34%;background:linear-gradient(100deg,transparent,rgba(255,255,255,.4),transparent);transform:translateX(-160%) skewX(-18deg);animation:shine 5.5s var(--ease) infinite}@keyframes shine{0%,55%{transform:translateX(-160%) skewX(-18deg)}85%,100%{transform:translateX(340%) skewX(-18deg)}}.logo-sub{font-size:11.5px;font-weight:700;letter-spacing:.42em;padding-left:.42em;color:var(--faint)}.hero{flex:1;display:flex;align-items:center;position:relative;padding:18px 0 6px}.rise{animation:rise .7s var(--ease) both}@keyframes rise{from{opacity:0;transform:translateY(26px);filter:blur(8px)}to{opacity:1;transform:none;filter:blur(0)}}.d1{animation-delay:.05s}.d2{animation-delay:.14s}.d3{animation-delay:.24s}.d4{animation-delay:.34s}.pill{display:inline-flex;align-items:center;gap:9px;border:1px solid var(--line2);background:rgba(255,176,32,.07);color:var(--amber);font-size:12.5px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;padding:8px 16px;border-radius:999px;margin:0}.pill i{width:7px;height:7px;border-radius:50%;background:var(--amber);flex:none}h1{font-size:clamp(40px,6.4vw,78px);line-height:1.0;letter-spacing:-.028em;font-weight:800;margin:20px 0 0;max-width:14ch}.fire{background:linear-gradient(92deg,var(--amber),var(--ember));-webkit-background-clip:text;background-clip:text;color:transparent}.lede{font-size:clamp(17px,2vw,20px);color:var(--muted);max-width:62ch;margin:20px 0 0}.lede strong{color:var(--text);font-weight:700}.cta-row{display:flex;flex-wrap:wrap;gap:14px;margin-top:26px}.btn{display:inline-flex;align-items:center;justify-content:center;gap:9px;padding:15px 28px;border-radius:999px;font:700 16px "Sora",sans-serif;text-decoration:none;border:1px solid transparent;cursor:pointer;transition:transform .25s var(--ease),background .25s,border-color .25s}.btn:hover{transform:translateY(-2px)}.btn:active{transform:translateY(0)}.btn-fire{background:linear-gradient(180deg,#ffc04d,var(--amber) 55%,#ff9500);color:#221300;box-shadow:0 10px 28px rgba(255,140,0,.28)}.btn-ghost{background:transparent;color:var(--text);border-color:var(--line2)}.btn-ghost:hover{border-color:var(--amber);color:var(--amber)}.hero-note{color:var(--faint);font-size:14.5px;margin:18px 0 0}.cue{display:flex;flex-direction:column;align-items:center;gap:8px;margin:auto auto 0;padding:10px 0 20px;color:var(--muted);font-size:11px;font-weight:700;letter-spacing:.34em;padding-left:.34em;text-transform:uppercase;position:relative}.cue-line{width:1px;height:34px;background:linear-gradient(180deg,var(--amber),transparent);position:relative}.cue-dot{position:absolute;left:50%;top:0;width:5px;height:5px;margin-left:-2.5px;border-radius:50%;background:var(--amber);animation:drop 2.2s var(--ease) infinite}@keyframes drop{0%{transform:translateY(0);opacity:0}25%{opacity:1}80%{transform:translateY(28px);opacity:0}100%{transform:translateY(28px);opacity:0}}.stats-band{padding:46px 0 6px}.stats{display:grid;grid-template-columns:repeat(4,1fr);border-top:1px solid var(--line);border-bottom:1px solid var(--line)}.stat{padding:26px 22px 24px;border-left:1px solid var(--line)}.stat:first-child{border-left:0;padding-left:0}.stat b{display:block;white-space:nowrap;font-size:clamp(30px,4vw,44px);font-weight:800;letter-spacing:-.02em;line-height:1}.stat b small{font-size:.5em;color:var(--amber);font-weight:800;margin-left:3px}.stat span{display:block;color:var(--faint);font-size:13px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;margin-top:9px}.marquee{overflow:hidden;padding:20px 0 6px;-webkit-mask-image:linear-gradient(90deg,transparent,#000 8%,#000 92%,transparent);mask-image:linear-gradient(90deg,transparent,#000 8%,#000 92%,transparent)}.mq-track{display:flex;width:max-content;animation:mq 30s linear infinite;will-change:transform}.mq-track span{display:flex;align-items:center;gap:34px;padding-right:34px;font-size:14px;font-weight:700;letter-spacing:.22em;text-transform:uppercase;color:var(--faint);white-space:nowrap}.mq-track i{color:var(--amber);font-style:normal}@keyframes mq{to{transform:translateX(-50%)}}section{padding:96px 0}.band{background:var(--band);border-top:1px solid var(--line);border-bottom:1px solid var(--line)}.cv{content-visibility:auto;contain-intrinsic-size:auto 760px}.kicker{display:flex;align-items:center;gap:14px;color:var(--amber);font-size:12.5px;font-weight:700;letter-spacing:.24em;text-transform:uppercase;margin:0}.kicker::before{content:"";width:34px;height:1px;background:var(--amber);flex:none}h2{font-size:clamp(32px,5vw,56px);line-height:1.06;letter-spacing:-.024em;font-weight:800;margin:20px 0 0;max-width:18ch}.sec-sub{color:var(--muted);font-size:18px;max-width:64ch;margin:20px 0 0}.js .rv{opacity:0;transform:translateY(24px);filter:blur(6px)}.js .rv.in{opacity:1;transform:none;filter:blur(0);transition:opacity .65s var(--ease),transform .65s var(--ease),filter .65s var(--ease);transition-delay:var(--d,0s)}.cards{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;margin-top:52px}.card{background:linear-gradient(180deg,var(--panel2),var(--panel));border:1px solid var(--line);border-radius:18px;padding:28px;transition:transform .3s var(--ease),border-color .3s}.card:hover{transform:translateY(-4px);border-color:var(--line2)}.card .ic{width:46px;height:46px;border-radius:13px;border:1px solid var(--line2);background:rgba(255,176,32,.08);display:grid;place-items:center;margin-bottom:20px}.card h3{font-size:19px;font-weight:700;margin:0 0 10px;letter-spacing:-.01em}.card p{color:var(--muted);font-size:15.5px;margin:0}.steps{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;margin-top:52px}.step{border-top:2px solid var(--line2);padding:26px 4px 0;position:relative}.step::before{content:"";position:absolute;top:-2px;left:0;width:56px;height:2px;background:var(--amber)}.step .n{font-size:14px;font-weight:800;letter-spacing:.2em;color:var(--amber)}.step h3{font-size:21px;font-weight:700;margin:14px 0 10px}.step p{color:var(--muted);font-size:15.5px;margin:0}.step code,.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.92em;color:var(--amber)}.code-chip{display:block;margin-top:16px;background:#0a0705;border:1px solid var(--line);border-radius:12px;padding:13px 16px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:13.5px;color:var(--muted);overflow-x:auto;white-space:nowrap}.proof-grid{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-top:52px}.compare{border:1px solid var(--line);border-radius:18px;padding:30px;background:var(--panel)}.compare.win{border-color:var(--line2);background:linear-gradient(180deg,rgba(255,176,32,.07),var(--panel))}.compare h3{font-size:14px;font-weight:800;letter-spacing:.18em;text-transform:uppercase;margin:0 0 20px;color:var(--faint)}.compare.win h3{color:var(--amber)}.compare ul{list-style:none;margin:0;padding:0;display:grid;gap:15px}.compare li{color:var(--muted);font-size:15.5px;padding-left:28px;position:relative}.compare li::before{content:"✕";position:absolute;left:0;color:var(--red);font-weight:800}.compare.win li::before{content:"✓";color:var(--green)}.compare li b{color:var(--text)}.proof-note{color:var(--muted);font-size:17px;max-width:72ch;margin:40px 0 0}.proof-note b{color:var(--text)}.faq{margin-top:44px;border-top:1px solid var(--line)}.faq details{border-bottom:1px solid var(--line)}.faq summary{cursor:pointer;list-style:none;display:flex;justify-content:space-between;align-items:center;gap:20px;padding:23px 2px;font-size:18px;font-weight:700;letter-spacing:-.01em}.faq summary::-webkit-details-marker{display:none}.faq summary .plus{flex:none;width:30px;height:30px;border:1px solid var(--line2);border-radius:50%;display:grid;place-items:center;color:var(--amber);font-weight:400;transition:transform .3s var(--ease)}.faq details[open] summary .plus{transform:rotate(45deg)}.faq details p{color:var(--muted);margin:0;padding:0 44px 26px 2px;max-width:74ch}.cta{text-align:center;position:relative;overflow:clip}.cta .glow{top:auto;bottom:-380px;right:50%;margin-right:-280px}.cta h2{margin-left:auto;margin-right:auto}.cta .sec-sub{margin-left:auto;margin-right:auto}.cta .cta-row{justify-content:center}.cta .kicker{justify-content:center}.cta .kicker::after{content:"";width:34px;height:1px;background:var(--amber)}footer{border-top:1px solid var(--line);padding:38px 0 46px}.foot{display:flex;flex-wrap:wrap;gap:18px 36px;align-items:center;justify-content:space-between;color:var(--faint);font-size:14.5px}.foot b{color:var(--text)}.foot-links{display:flex;flex-wrap:wrap;gap:10px 28px}.foot-links a{color:var(--muted);text-decoration:none;font-weight:600}.foot-links a:hover{color:var(--amber)}@media (max-width:900px){.cards{grid-template-columns:1fr 1fr}.steps{grid-template-columns:1fr}.calc-grid{grid-template-columns:1fr;gap:34px}.proof-grid{grid-template-columns:1fr}}@media (max-width:620px){body{font-size:16px}.wrap{padding:0 20px}section{padding:66px 0}.mast{padding-top:22px}.pill{font-size:11px;letter-spacing:.08em;padding:7px 13px}.logo-float{gap:13px}.logo-mark,.logo-mark svg{width:47px;height:47px}.logo-word{font-size:39px}.hero{padding:20px 0 10px}h1{font-size:clamp(37px,10.5vw,46px);margin-top:18px}.lede{font-size:16.5px;margin-top:18px}.cta-row{margin-top:24px;gap:10px}.cta-row .btn{flex:1 1 100%;padding:14px 20px}.hero-note{margin-top:14px}.cue{padding-bottom:20px}.cue-line{height:32px}.stats{grid-template-columns:1fr 1fr}.stat{padding:20px 16px 18px}.stat:nth-child(3){border-left:0;padding-left:0}.stat:nth-child(n+3){border-top:1px solid var(--line)}.cards{grid-template-columns:1fr}.calc-shell{padding:24px 20px;border-radius:20px}.results{padding:22px 20px}.faq details p{padding-right:2px}}@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}*,*::before,*::after{animation:none!important;transition:none!important}.js .rv,.js .rv.in{opacity:1;transform:none;filter:none}.progress{display:none}}.oss-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;margin-top:52px}.wide-card{margin-top:18px;background:linear-gradient(180deg,rgba(255,176,32,.08),var(--panel));border:1px solid var(--line2);border-radius:18px;padding:30px}.wide-card h3{font-size:22px;margin:0 0 10px}.wide-card p{color:var(--muted);margin:0;max-width:74ch}.wide-card p b{color:var(--text)}.progress-row{display:flex;flex-wrap:wrap;align-items:center;gap:16px 28px;margin-top:44px;background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:20px 24px}.progress-row .meter{flex:1;min-width:180px;margin:0}.progress-row b{font-size:18px}.progress-row span{color:var(--muted)}.step-cards{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;margin-top:18px}.step-card{background:linear-gradient(180deg,var(--panel2),var(--panel));border:1px solid var(--line);border-radius:18px;padding:28px;display:flex;flex-direction:column;transition:border-color .3s}.step-card.done{border-color:rgba(147,214,140,.55)}.step-card .n{font-size:14px;font-weight:800;letter-spacing:.2em;color:var(--amber)}.step-card h3{font-size:21px;margin:14px 0 10px}.step-card p{color:var(--muted);font-size:15.5px;margin:0 0 20px}.step-card .btn{align-self:flex-start;padding:12px 22px;font-size:15px}.done-chip{margin-top:16px;color:var(--green);font-weight:700;font-size:14.5px;opacity:0;transform:translateY(4px);transition:opacity .3s var(--ease),transform .3s var(--ease)}.step-card.done .done-chip{opacity:1;transform:none}.check-row{margin-top:auto;padding-top:20px}.check-row label{display:flex;align-items:center;gap:12px;cursor:pointer;font-weight:700;border:1px solid var(--line2);border-radius:12px;padding:13px 16px;transition:border-color .25s,background .25s}.check-row label:hover{border-color:var(--amber)}.check-row input{width:22px;height:22px;accent-color:#5da854;flex:none;cursor:pointer}.post-in{width:100%;background:#0d0a06;border:1px solid var(--line2);border-radius:12px;color:var(--text);font:600 14.5px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;padding:13px 15px;outline:none}.post-in:focus{border-color:var(--amber)}.post-in.valid{border-color:rgba(147,214,140,.7)}.post-in.invalid{border-color:var(--red)}.hint{color:var(--faint);font-size:14px;margin:12px 0 0}.hint.good{color:var(--green)}.hint.bad{color:var(--red)}.sample{margin-top:18px;background:#0a0705;border:1px solid var(--line);border-radius:14px;padding:18px}.sample p{margin:0;font-size:14.5px}.sample .btn{margin-top:14px;padding:9px 18px;font-size:13.5px}.reset-row{margin-top:22px;display:flex;flex-wrap:wrap;gap:14px;align-items:center}.link-btn{background:none;border:0;color:var(--faint);font:600 14.5px "Sora",sans-serif;cursor:pointer;text-decoration:underline;text-underline-offset:4px;padding:6px 2px}.link-btn:hover{color:var(--amber)}.unlock-head{display:flex;gap:20px;align-items:flex-start}.lock-ic{flex:none;width:60px;height:60px;border-radius:16px;border:1px solid var(--line2);background:rgba(255,176,32,.08);display:grid;place-items:center}.tag{display:inline-block;font-size:12px;font-weight:800;letter-spacing:.2em;text-transform:uppercase;color:var(--amber);border:1px solid var(--line2);border-radius:999px;padding:6px 14px}.forms{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-top:44px}.forms[hidden]{display:none}.form-card{background:linear-gradient(180deg,rgba(255,176,32,.07),var(--panel));border:1px solid var(--line2);border-radius:18px;padding:30px}.form-card .who{font-size:12.5px;font-weight:800;letter-spacing:.2em;text-transform:uppercase;color:var(--amber)}.form-card h3{font-size:26px;margin:12px 0 10px}.form-card p{color:var(--muted);margin:0 0 24px}@keyframes pop{from{opacity:0;transform:translateY(22px) scale(.98)}to{opacity:1;transform:none}}.pop{animation:pop .6s var(--ease) both}.pop2{animation:pop .6s var(--ease) .12s both}.disclaimer{margin-top:36px;border-left:3px solid var(--amber);background:rgba(255,176,32,.05);border-radius:0 14px 14px 0;padding:20px 24px;color:var(--muted)}.disclaimer b{color:var(--text)}.disclaimer p{margin:0 0 12px}.disclaimer p:last-child{margin:0}@media (max-width:900px){.oss-grid,.step-cards{grid-template-columns:1fr}.forms{grid-template-columns:1fr}}</style><meta property="og:type" content="website"><meta property="og:title" content="Free OSS credits — Codex &amp; Claude for open-source maintainers · blacktoshi"><meta property="og:description" content="OpenAI and Anthropic run official programs giving free access to open-source maintainers. Three steps, then the official forms. No signup here, no bullshit."><meta property="og:image" content="../og.svg"><meta name="twitter:card" content="summary_large_image"><link rel="stylesheet" href="../assets/site.css">
-<link rel="stylesheet" href="../assets/awwwards.css"></head>
-<body><div class="loader" aria-hidden="true"><div class="loader-word">KAN<em>cil</em></div><div class="loader-num">000</div></div>
+<link rel="stylesheet" href="../assets/main.css">
+</head>
+<body>
 <a class="skip" href="#main">Skip to content</a>
-<div class="progress" aria-hidden="true"></div><div class="cursor-glow" aria-hidden="true"></div>
+<div class="progress" aria-hidden="true"></div>
 <div class="screen">
-<div class="glow" aria-hidden="true"></div>
-<div class="ghost" aria-hidden="true">KANCIL</div>
-<header class="mast">
-<a class="logo" href="../" aria-label="Kancil home">
-<span class="logo-float">
-<span class="logo-mark" aria-hidden="true"><svg viewBox="0 0 64 64"><rect width="64" height="64" rx="15" fill="#1d1206"/><rect x="1.5" y="1.5" width="61" height="61" rx="14" fill="none" stroke="#ffb020" stroke-opacity=".45" stroke-width="2"/><path d="M18 14v36M18 32l16-18M24 30l18 20" stroke="#ffb020" stroke-width="7" stroke-linecap="round" fill="none"/></svg></span>
-<span class="logo-word" data-text="KANCIL">KANCIL</span>
-</span>
-<span class="logo-sub">BY BLACKTOSHI</span>
-</a>
-</header>
-<main id="main" class="hero">
-<div class="wrap hero-in">
-<p class="pill rise d1"><i></i>Official programs · No signup here</p>
-<h1><span class="hl"><span class="hl-in" style="--li:0">Free credits for</span></span><span class="hl"><span class="hl-in" style="--li:1">open-source devs.</span></span><span class="hl"><span class="hl-in fire" style="--li:2">No bullshit.</span></span></h1>
-<p class="lede rise d3">OpenAI and Anthropic both run <strong>official programs that give free access to people who maintain open-source projects</strong>. I applied myself. Do three steps below and I hand you the official forms — the real ones, not affiliate garbage.</p>
-<div class="cta-row rise d4">
-<a class="btn btn-fire" href="#steps"><span class="roll"><span>Do the 3 steps</span><span aria-hidden="true">Do the 3 steps</span></span></a>
-<a class="btn btn-ghost" href="#oss-h"><span class="roll"><span>New to this? Start here</span><span aria-hidden="true">New to this? Start here</span></span></a>
+  <header class="mast">
+    <a class="logo" href="../" aria-label="Kancil home">
+      <span class="logo-shield">
+        <img class="logo-mark" src="data:image/png;base64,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" alt="" width="213" height="256" fetchpriority="high">
+        <span class="logo-word" data-text="KANCIL">KANCIL</span>
+      </span>
+      <span class="logo-sub">BY BLACKTOSHI</span>
+    </a>
+  </header>
+  <main id="main" class="hero">
+    <div class="wrap hero-in">
+      <p class="pill"><i></i>Official programs · No signup here</p>
+      <h1>
+        <span class="hl"><span class="hl-in" style="--li:0">Free credits for</span></span>
+        <span class="hl"><span class="hl-in" style="--li:1">open-source</span></span>
+        <span class="hl"><span class="hl-in fire" style="--li:2">maintainers.</span></span>
+        <span class="hl"><span class="hl-in fire" style="--li:3">No bullshit.</span></span>
+      </h1>
+      <p class="lede"><strong>OSS means open-source software</strong> — code published publicly for
+        anyone to use. OpenAI and Anthropic give free credits to people who
+        <strong>maintain</strong> real projects like that: fixing bugs, reviewing code,
+        shipping releases. This page walks you to their official forms in three steps.</p>
+      <div class="cta-row">
+        <a class="btn btn-fire" href="#steps">Do the 3 steps</a>
+        <a class="btn btn-ghost" href="#explain">New to this? Start here</a>
+      </div>
+      <div class="hero-meta">
+        <span><b>2</b> official programs</span>
+        <span><b>3</b> honest steps</span>
+        <span><b>0</b> promises — they decide</span>
+      </div>
+      <div class="stage" aria-hidden="true">
+        <div class="chip chip-a">Official forms</div>
+        <div class="term">
+          <div class="term-top"><span>OSS CREDITS · CHECKLIST</span><b>OPEN</b></div>
+          <div class="term-row"><span>follow @blackgok1ta</span><b class="ok">step 1</b></div>
+          <div class="term-row"><span>star the repo</span><b class="ok">step 2</b></div>
+          <div class="term-row"><span>post + paste link</span><b class="hold">step 3</b></div>
+          <div class="term-row"><span>Codex for OSS form</span><b>official</b></div>
+          <div class="term-row"><span>Claude for OSS form</span><b>official</b></div>
+          <div class="gauge">
+            <div class="gauge-lbl"><span>Progress</span><span>3 steps</span></div>
+            <div class="gauge-bar"><div class="gauge-fill"></div></div>
+          </div>
+        </div>
+        <div class="chip chip-b">They decide approval</div>
+      </div>
+    </div>
+  </main>
+  <div class="cue" aria-hidden="true"><span>Scroll</span><span class="mouse"></span></div>
 </div>
-<div class="stage" aria-hidden="true"><div class="chip chip-a">Codex for OSS</div><div class="term"><div class="term-top"><span>OSS CREDITS</span><b>OFFICIAL</b></div><div class="term-row"><span>01 · follow</span><b class="ok">@blackgok1ta</b></div><div class="term-row"><span>02 · star</span><b class="ok">kancil repo</b></div><div class="term-row"><span>03 · post link</span><b class="hold">paste it</b></div><div class="term-row"><span>then</span><b>official forms unlock</b></div><div class="gauge"><div class="gauge-lbl"><span>Progress</span><span>0 / 3</span></div><div class="gauge-bar"><div class="gauge-fill"></div></div></div></div><div class="chip chip-b">Claude for OSS</div></div><div class="hero-meta"><span><b>Official</b> forms only</span><span><b>3</b> steps to unlock</span><span><b>0</b> signup here</span><span><b>0</b> tracking</span></div></div>
-</main>
-<div class="cue" aria-hidden="true"><span>Scroll</span><span class="mouse" aria-hidden="true"></span></div>
-</div>
+
 <div class="marquee" aria-hidden="true"><div class="mq-track">
-<span>Open source <i>·</i> Free credits <i>·</i> Official forms <i>·</i> No signup here <i>·</i> Nothing tracked <i>·</i> Maintainers first <i>·</i></span>
-<span>Open source <i>·</i> Free credits <i>·</i> Official forms <i>·</i> No signup here <i>·</i> Nothing tracked <i>·</i> Maintainers first <i>·</i></span>
+  <span>Codex for OSS <i>·</i> Claude for OSS <i>·</i> Official forms <i>·</i> Real projects only <i>·</i> Maintain in public <i>·</i>&nbsp;</span>
+  <span>Codex for OSS <i>·</i> Claude for OSS <i>·</i> Official forms <i>·</i> Real projects only <i>·</i> Maintain in public <i>·</i>&nbsp;</span>
 </div></div>
-<section id="oss">
-<div class="wrap">
-<p class="kicker rv">New to this? Start here</p>
-<h2 class="split" id="oss-h">What OSS is, and why it <span class="serif">pays you back.</span></h2>
-<p class="sec-sub rv" style="--d:.12s">Sixty seconds of context, then the steps. No jargon wall.</p>
-<div class="oss-grid">
-<article class="card rv"><h3>OSS = open-source software</h3><p>Code published publicly — usually on GitHub — that anyone can use, study, and improve. If you maintain a public project, you are exactly who these programs exist for.</p></article>
-<article class="card rv" style="--d:.06s"><h3>What you can get</h3><p>Free Codex / Claude access and credits to help maintain your project: reviews, tests, docs, issue triage. Real tools for real upkeep, not a sticker pack.</p></article>
-<article class="card rv" style="--d:.12s"><h3>What approval needs</h3><p>A real public project of your own that they can review. No project yet? Ship something small and real first — then apply. Approval is their call, always.</p></article>
-</div>
-<article class="wide-card rv">
-<h3>And Kancil?</h3>
-<p>My open-source project. The reason for step 2. Kancil is a <b>tiny Rust runtime that runs a team of agents on a cheap VPS with hard money caps</b> — it reserves the worst-case cost before every call, so a runaway agent cannot burn your budget. Step 2 asks you to star it. That visibility is what keeps a small project alive, and it costs you one click.</p>
-<div class="stats" style="margin-top:30px">
-<div class="stat"><b><span data-count="3.9" data-decimals="1">3.9</span><small>MB</small></b><span>Single binary</span></div>
-<div class="stat"><b data-count="204">204</b><span>Tests passing</span></div>
-<div class="stat"><b>Rust</b><span>Built with</span></div>
-<div class="stat"><b>Apache<small>-2.0</small></b><span>License</span></div>
-</div>
-</article>
-</div>
-</section>
-<section class="band" id="steps">
-<div class="wrap">
-<p class="kicker rv">The deal</p>
-<h2 class="split">Three steps. <span class="serif">Then the forms.</span></h2>
-<p class="sec-sub rv" style="--d:.12s">Follow, star, post. Your progress saves on this device only — refresh and it is still here. Nothing is sent anywhere.</p>
-<div class="progress-row rv">
-<b id="progressLabel">0 of 3 done</b>
-<div class="meter" id="progressBar" role="progressbar" aria-label="Steps completed" aria-valuemin="0" aria-valuemax="3" aria-valuenow="0">
-<div class="meter-fill safe" id="progressFill"></div>
-</div>
-<span id="progressHint">Start with step 1.</span>
-</div>
-<div class="step-cards">
-<article class="step-card rv" id="step1">
-<span class="n">01</span><h3>Follow me on X</h3>
-<p>I post shipped code, not threads about shipping code. Tools, hard numbers, zero hype.</p>
-<a class="btn btn-fire" href="https://x.com/blackgok1ta" target="_blank" rel="noopener"><span class="roll"><span>Follow @blackgok1ta</span><span aria-hidden="true">Follow @blackgok1ta</span></span></a>
-<span class="done-chip">✓ Done — welcome aboard.</span>
-<div class="check-row"><label><input type="checkbox" id="c1"> I followed</label></div>
-</article>
-<article class="step-card rv" id="step2" style="--d:.08s">
-<span class="n">02</span><h3>Star Kancil on GitHub</h3>
-<p>One click that tells the next builder this project is alive. While you are there, read how the money reservation works — it is the whole point.</p>
-<a class="btn btn-fire" href="https://github.com/jacksonsaifudin/kancil" target="_blank" rel="noopener"><span class="roll"><span>★ Star the repo</span><span aria-hidden="true">★ Star the repo</span></span></a>
-<span class="done-chip">✓ Done — that click matters.</span>
-<div class="check-row"><label><input type="checkbox" id="c2"> I starred it</label></div>
-</article>
-<article class="step-card rv" id="step3" style="--d:.16s">
-<span class="n">03</span><h3>Post about it, paste the link</h3>
-<p>Post about Kancil or this page on X, then paste the link to your post here. It is checked in your browser and never leaves it.</p>
-<label for="post" style="font-weight:700;font-size:14.5px;display:block;margin-bottom:9px">Your X post link</label>
-<input class="post-in" type="url" id="post" placeholder="https://x.com/you/status/1234567890" autocomplete="off" spellcheck="false">
-<p class="hint" id="hint">Finish all three steps and the official forms unlock below.</p>
-<div class="sample">
-<p style="color:var(--faint);font-weight:700;font-size:13px;letter-spacing:.08em;text-transform:uppercase;margin-bottom:8px">Stuck for words? Steal this, make it yours:</p>
-<p id="sampleText">Your agents burn money. Kancil reserves the worst-case cost before every call, so a runaway agent can't blow your cap. One 3.9 MB Rust binary, open source: github.com/jacksonsaifudin/kancil</p>
-<button type="button" class="btn btn-ghost" id="copySample"><span class="roll"><span>Copy post text</span><span aria-hidden="true">Copy post text</span></span></button>
-<span class="status" id="sampleStatus" role="status" aria-live="polite" style="margin-left:10px"></span>
-</div>
-<span class="done-chip">✓ Done — link looks right.</span>
-<div class="check-row"><label><input type="checkbox" id="c3" disabled> Link pasted</label></div>
-</article>
-</div>
-<div class="reset-row rv">
-<button type="button" class="link-btn" id="resetBtn">Reset my progress on this device</button>
-</div>
-</div>
-</section>
-<section id="unlock">
-<div class="wrap">
-<div class="unlock-head rv">
-<div class="lock-ic" id="lockIcon" aria-hidden="true"></div>
-<div>
-<span class="tag" id="unlockTag">Locked</span>
-<h2 id="unlock-h" style="margin-top:14px">The official forms live here.</h2>
-<p class="sec-sub" id="unlockSub">Finish the three steps above and both official application forms unlock — Codex for OSS from OpenAI, Claude for OSS from Anthropic.</p>
-</div>
-</div>
-<div class="forms" id="forms" hidden>
-<article class="form-card" id="formCard1">
-<span class="who">OpenAI · Official</span>
-<h3>Codex for OSS</h3>
-<p>OpenAI's program for open-source maintainers. Apply with your own public project and make the case for what you maintain.</p>
-<a class="btn btn-fire" href="https://openai.com/form/codex-for-oss/" target="_blank" rel="noopener"><span class="roll"><span>Open the official form</span><span aria-hidden="true">Open the official form</span></span></a>
-</article>
-<article class="form-card" id="formCard2">
-<span class="who">Anthropic · Official</span>
-<h3>Claude for OSS</h3>
-<p>Anthropic's program for open-source maintainers. Same deal: your real project, their review, their decision.</p>
-<a class="btn btn-fire" href="https://claude.com/contact-sales/claude-for-oss" target="_blank" rel="noopener"><span class="roll"><span>Open the official form</span><span aria-hidden="true">Open the official form</span></span></a>
-</article>
-</div>
-<div class="disclaimer rv">
-<p><b>Straight talk:</b> approval is decided by OpenAI and Anthropic, not by me. Nobody can promise you a yes — anyone who does is lying to you. You need a real open-source project of your own, and they review it themselves.</p>
-<p>This page just saves you from hunting for the right forms. No signup here, nothing tracked, your post link never leaves your browser, and your progress is stored only on this device.</p>
-</div>
-</div>
-</section>
-<section class="band cv" id="faq">
-<div class="wrap">
-<p class="kicker rv">Straight answers</p>
-<h2 class="split">Before <span class="serif">you ask.</span></h2>
-<div class="faq rv">
-<details><summary>Is this an official OpenAI or Anthropic page?<span class="plus" aria-hidden="true">+</span></summary>
-<div class=\"faq-body\"><div><p>No. This is my page, by blacktoshi. The two application forms it unlocks are the official ones, on openai.com and claude.com. I applied through them myself and I am pointing you at the same doors.</p></div></div></details>
-<details><summary>Can you guarantee I get approved?<span class="plus" aria-hidden="true">+</span></summary>
-<div class=\"faq-body\"><div><p>No, and run from anyone who says they can. OpenAI and Anthropic review your project and decide. A real, maintained, public project is what gives you a shot.</p></div></div></details>
-<details><summary>I do not have an open-source project yet. Now what?<span class="plus" aria-hidden="true">+</span></summary>
-<div class=\"faq-body\"><div><p>Ship something small and real first: a tool you actually use, published publicly with a README. Then apply. Maintaining something genuine beats gaming a form every time — reviewers can tell.</p></div></div></details>
-<details><summary>Why the follow, star, and post?<span class="plus" aria-hidden="true">+</span></summary>
-<div class=\"faq-body\"><div><p>Because visibility is the currency small open-source projects survive on. You get the official forms without hunting; Kancil gets seen by the next builder. Fair trade, stated plainly.</p></div></div></details>
-<details><summary>What happens to my post link?<span class="plus" aria-hidden="true">+</span></summary>
-<div class=\"faq-body\"><div><p>Nothing leaves your browser. The link is format-checked locally and your progress is saved in this browser's local storage so a refresh does not wipe it. Use the reset button above to clear it.</p></div></div></details>
-</div>
-</div>
-</section>
-<section class="cta cv">
-<div class="glow" aria-hidden="true"></div>
-<div class="wrap">
-<p class="kicker rv">Ship first, apply second</p>
-<h2 class="split">Maintainers deserve <span class="serif">free tools.</span></h2>
-<p class="sec-sub rv" style="--d:.12s">Do the three steps, apply with your real project, and keep shipping. And if your agents need a money brake, you know where Kancil lives.</p>
-<div class="cta-row rv" style="--d:.18s">
-<a class="btn btn-fire" href="#steps"><span class="roll"><span>Do the 3 steps</span><span aria-hidden="true">Do the 3 steps</span></span></a>
-<a class="btn btn-ghost" href="../#calculator"><span class="roll"><span>See Kancil + calculator</span><span aria-hidden="true">See Kancil + calculator</span></span></a>
-<a class="btn btn-ghost" href="https://x.com/blackgok1ta"><span class="roll"><span>Follow @blackgok1ta</span><span aria-hidden="true">Follow @blackgok1ta</span></span></a>
-</div>
-</div>
-</section>
-<footer>
-<div class="wrap foot">
-<span>Built by <b>blacktoshi</b> · Rust dev. Building tools that don't burn your money.</span>
-<nav class="foot-links" aria-label="Footer">
-<a href="../">Kancil home</a>
-<a href="../#calculator">Calculator</a>
-<a href="https://github.com/jacksonsaifudin/kancil">GitHub</a>
-<a href="https://x.com/blackgok1ta">X @blackgok1ta</a>
-</nav>
-</div>
-<div class="foot-word" aria-hidden="true">KANCIL</div></footer>
-<script>(function(){"use strict";var reduced=window.matchMedia("(prefers-reduced-motion: reduce)").matches;var $=function(id){return document.getElementById(id)};var rv=document.querySelectorAll(".rv");if(reduced||!("IntersectionObserver" in window)){rv.forEach(function(el){el.classList.add("in")})}else{var io=new IntersectionObserver(function(es){es.forEach(function(e){if(e.isIntersecting){e.target.classList.add("in");io.unobserve(e.target)}});},{threshold:.12,rootMargin:"0px 0px -6% 0px"});rv.forEach(function(el){io.observe(el)});}var c1=$("c1"),c2=$("c2"),c3=$("c3"),post=$("post"),hint=$("hint");var unlock=$("unlock"),forms=$("forms");var KEY="kancil-ultra-progress-v1";var wasOpen=false,firstRender=true;function validPost(v){return /^https:\/\/(x\.com|twitter\.com)\/[A-Za-z0-9_]+\/status\/\d+(\/\S*)?(\?\S*)?$/.test(v.trim());}function save(){try{localStorage.setItem(KEY,JSON.stringify({c1:c1.checked,c2:c2.checked,post:post.value}))}catch(e){}}function restore(){try{var raw=localStorage.getItem(KEY);if(!raw)return;var s=JSON.parse(raw);c1.checked=!!s.c1;c2.checked=!!s.c2;if(typeof s.post==="string")post.value=s.post;}catch(e){}}function check(){var okPost=validPost(post.value);var done=(c1.checked?1:0)+(c2.checked?1:0)+(okPost?1:0);var open=done===3;$("step1").classList.toggle("done",c1.checked);$("step2").classList.toggle("done",c2.checked);$("step3").classList.toggle("done",okPost);c3.checked=okPost;post.classList.toggle("valid",okPost);post.classList.toggle("invalid",!!post.value.trim()&&!okPost);post.setAttribute("aria-invalid",post.value.trim()&&!okPost?"true":"false");if(post.value.trim()&&!okPost){hint.textContent="That is not an X post link. It should look like https://x.com/yourname/status/1234567890";hint.className="hint bad";}else if(open){hint.textContent="All three done. The official forms are unlocked below — go get yours.";hint.className="hint good";}else if(okPost){hint.textContent="Link looks right. Finish the remaining step"+(done===2?"":"s")+" above.";hint.className="hint good";}else{hint.textContent="Finish all three steps and the official forms unlock below.";hint.className="hint";}$("progressFill").style.transform="scaleX("+(done/3)+")";$("progressBar").setAttribute("aria-valuenow",String(done));$("progressLabel").textContent=done+" of 3 done";$("progressHint").textContent=done===3?"Unlocked. Go apply.":done===2?"One more. Almost there.":done===1?"Good start. Keep going.":"Start with step 1.";unlock.classList.toggle("open",open);forms.hidden=!open;$("unlockTag").textContent=open?"Unlocked":"Locked";$("unlock-h").textContent=open?"Unlocked. Go apply.":"The official forms live here.";$("unlockSub").textContent=open?"Both forms are official. Fill them with your own open-source project — and remember, approval is OpenAI's and Anthropic's call, not mine.":"Finish the three steps above and both official application forms unlock — Codex for OSS from OpenAI, Claude for OSS from Anthropic.";$("lockIcon").innerHTML=open?'<svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#93d68c" stroke-width="2" stroke-linecap="round"><rect x="4" y="10" width="16" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 7.8-1.3M12 15v2"/></svg>':'<svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#ffb020" stroke-width="2" stroke-linecap="round"><rect x="4" y="10" width="16" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 15v2"/></svg>';if(open&&!wasOpen&&!firstRender&&!reduced){$("formCard1").classList.remove("pop");void $("formCard1").offsetWidth;$("formCard2").classList.remove("pop2");void $("formCard2").offsetWidth;$("formCard1").classList.add("pop");$("formCard2").classList.add("pop2");}wasOpen=open;firstRender=false;save();}c1.addEventListener("change",check);c2.addEventListener("change",check);post.addEventListener("input",check);$("resetBtn").addEventListener("click",function(){c1.checked=false;c2.checked=false;post.value="";try{localStorage.removeItem(KEY)}catch(e){}check();try{localStorage.removeItem(KEY)}catch(e){}});$("copySample").addEventListener("click",function(){var text=$("sampleText").textContent.trim();function done(){$("sampleStatus").textContent="Copied.";setTimeout(function(){$("sampleStatus").textContent=""},3000)}if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(text).then(done,function(){$("sampleStatus").textContent="Copy failed — select it manually."});}else{$("sampleStatus").textContent="Copy failed — select it manually."}});restore();check();})();</script>
-<script src="../assets/site.js" defer></script><script src="../assets/awwwards.js" defer></script></body>
+
+<section id="explain"><div class="wrap">
+  <p class="kicker rv">New to this? Start here</p>
+  <h2 class="rv">What OSS credits <span class="serif">actually are.</span></h2>
+  <div class="cards">
+    <article class="card rv"><div class="n">01</div><h3>OSS = open-source software</h3>
+      <p>Code published publicly under a licence like Apache-2.0 or MIT, so anyone can use,
+      study, and improve it. Kancil is one example.</p></article>
+    <article class="card rv"><div class="n">02</div><h3>What you can get</h3>
+      <p>Free Codex / Claude access and credits from OpenAI and Anthropic, granted to people
+      who maintain public projects. The amount and period are theirs to set.</p></article>
+    <article class="card rv"><div class="n">03</div><h3>What approval needs</h3>
+      <p>A real public project of your own, evidence you maintain it, and an honest application.
+      A fresh empty repo will not cut it — ship something first.</p></article>
+  </div>
+  <article class="wide-card rv"><h3>And Kancil?</h3>
+    <p>My open-source project. The reason for the follow/star/post steps below is simple:
+    real users and stars are part of what these programs look at. You help Kancil look
+    maintained, I point you at the official forms. Fair trade, stated plainly.</p></article>
+</div></section>
+
+<section id="steps"><div class="wrap">
+  <p class="kicker rv">Three steps</p>
+  <h2 class="rv">Do them properly. <span class="serif">Then apply.</span></h2>
+  <p class="sec-sub rv" id="unlockHint">Finish all three steps and the official forms unlock below.</p>
+  <div class="step-cards">
+    <article class="step-card rv" id="card1">
+      <span class="n">01</span><h3>Follow me on X</h3>
+      <p>I post shipped code, not threads about shipping code. Tools, releases, and the
+      occasional profanity when the build breaks.</p>
+      <a class="btn btn-fire" href="https://x.com/blackgok1ta" target="_blank" rel="noopener">Follow @blackgok1ta</a>
+      <label class="check"><input type="checkbox" id="c1"> I followed @blackgok1ta</label>
+    </article>
+    <article class="step-card rv" id="card2">
+      <span class="n">02</span><h3>Star Kancil on GitHub</h3>
+      <p>One click that tells the OSS programs this project has real users.
+      204 tests, one ~3.9 MB binary, Apache-2.0.</p>
+      <a class="btn btn-fire" href="https://github.com/jacksonsaifudin/kancil" target="_blank" rel="noopener">★ Star the repo</a>
+      <label class="check"><input type="checkbox" id="c2"> I starred the repo</label>
+    </article>
+    <article class="step-card rv" id="card3">
+      <span class="n">03</span><h3>Post about it, paste the link</h3>
+      <p>Say what you are building and why hard caps matter. Then paste your post link here.</p>
+      <div class="sample">
+        <p>Stuck for words? Steal this, make it yours:</p>
+        <p class="sample-text" id="sampleText">Your agents burn money. Kancil holds the match — hard budget caps, exact approvals, one small Rust binary. github.com/jacksonsaifudin/kancil</p>
+        <button type="button" class="btn btn-ghost" id="copySample">Copy post text</button>
+        <span id="sampleStatus" role="status" aria-live="polite"></span>
+      </div>
+      <label class="check" for="post">Your post link</label>
+      <input class="post-in" id="post" type="url" inputmode="url" autocomplete="off"
+             placeholder="https://x.com/you/status/1234567890">
+      <p class="hint" id="postHint">Paste the link to your post. It stays in your browser — nothing is sent anywhere.</p>
+    </article>
+  </div>
+  <div class="progress-row rv">
+    <b id="progressText">0 of 3 done</b>
+    <div class="progress-bar" aria-hidden="true"><div class="progress-fill" id="progressFill"></div></div>
+    <span>Progress is saved on this device only.</span>
+    <button type="button" class="link-btn" id="resetBtn">Reset my progress on this device</button>
+  </div>
+</div></section>
+
+<section class="band"><div class="wrap">
+  <p class="kicker rv">The official forms</p>
+  <h2 class="rv">Apply where it <span class="serif">counts.</span></h2>
+  <p class="sec-sub rv"><span class="tag" id="lockTag">Locked</span></p>
+  <div class="forms">
+    <article class="form-card rv">
+      <span class="who">OpenAI · Official</span>
+      <h3>Codex for OSS</h3>
+      <p>OpenAI's program for open-source maintainers. Apply with your real project,
+      your GitHub, and what you maintain. OpenAI decides.</p>
+      <a class="btn btn-fire" href="https://openai.com/id-ID/form/codex-for-oss/"
+         target="_blank" rel="noopener" aria-disabled="true" tabindex="-1">Open the official form</a>
+    </article>
+    <article class="form-card rv">
+      <span class="who">Anthropic · Official</span>
+      <h3>Claude for OSS</h3>
+      <p>Anthropic's program for open-source maintainers. If approved, you get a link to
+      activate Claude Max for the subscription period. Anthropic decides.</p>
+      <a class="btn btn-fire" href="https://claude.com/contact-sales/claude-for-oss"
+         target="_blank" rel="noopener" aria-disabled="true" tabindex="-1">Open the official form</a>
+    </article>
+  </div>
+</div></section>
+
+<section><div class="wrap">
+  <p class="kicker rv">Straight answers</p>
+  <h2 class="rv">Before you <span class="serif">ask.</span></h2>
+  <div class="faq rv">
+    <details><summary>Is approval guaranteed if I do the steps?<span class="plus" aria-hidden="true">+</span></summary>
+      <p>No. The steps unlock the links on this page; approval is decided by OpenAI and
+      Anthropic based on your project. Anyone promising otherwise is lying to you.</p></details>
+    <details><summary>What counts as maintaining a project?<span class="plus" aria-hidden="true">+</span></summary>
+      <p>Shipping releases, fixing bugs, reviewing contributions, writing docs — visible,
+      ongoing work on a public repo that other people can use.</p></details>
+    <details><summary>I have no project yet. Now what?<span class="plus" aria-hidden="true">+</span></summary>
+      <p>Build something small and real, publish it under an open licence, maintain it in
+      public for a while, then apply. Ship first, apply second.</p></details>
+    <details><summary>Is this page run by OpenAI or Anthropic?<span class="plus" aria-hidden="true">+</span></summary>
+      <p>No. This is my page, by blacktoshi. The two application forms are the official ones,
+      linked directly — check the domains before you type anything.</p></details>
+  </div>
+</div></section>
+
+<section class="cta"><div class="wrap">
+  <p class="kicker rv">Ship first, apply second</p>
+  <h2 class="rv">Maintain something real. <span class="serif">Get the tools free.</span></h2>
+  <p class="sec-sub rv">Do the three steps, apply with your real project, and keep shipping
+    in public. That is the whole trick.</p>
+  <div class="cta-row rv">
+    <a class="btn btn-fire" href="#steps">Do the 3 steps</a>
+    <a class="btn btn-ghost" href="../">See Kancil + calculator</a>
+    <a class="btn btn-ghost" href="https://x.com/blackgok1ta">Follow @blackgok1ta</a>
+  </div>
+</div></section>
+
+<footer><div class="wrap">
+  <p class="foot-word">KAN<em>cil</em></p>
+  <div class="foot">
+    <span>Built by <b>blacktoshi</b> · Rust · Apache-2.0</span>
+    <nav class="foot-links" aria-label="Footer">
+      <a href="../">Kancil home</a>
+      <a href="https://github.com/jacksonsaifudin/kancil">GitHub</a>
+      <a href="../#calculator">Budget calculator</a>
+      <a href="https://x.com/blackgok1ta">X</a>
+    </nav>
+  </div>
+</div></footer>
+<script src="../assets/main.js" defer></script>
+</body>
 </html>
