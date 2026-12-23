@@ -48,7 +48,7 @@ Build from source (Rust stable):
 cargo build --release --no-default-features
 ./target/release/kancil init
 ./target/release/kancil run "Plan a launch checklist"
-./target/release/kancil status
+./target/release/kancil status [--verbose]
 ./target/release/kancil log --verify
 ./target/release/kancil provider check
 ```
@@ -57,6 +57,32 @@ cargo build --release --no-default-features
 `writer`), records you as the operator, and creates the workspace.
 Re-running `init` is safe: it repairs directories and never overwrites
 config, secrets, database, or audit log.
+
+`kancil status` prints a short plain-language summary (spent today,
+money held against your caps, approvals waiting, uncertain charges).
+`kancil status --verbose` prints the full detail.
+
+### Directory permissions (the `chmod 0700` refusal)
+
+Kancil keeps its state, audit log, and workspace in private
+directories (mode `0700`, owner-only). If you point Kancil at an
+existing directory that is group- or world-accessible, or run it
+inside a parent directory that anyone can write to (without the
+sticky bit), it refuses to start and names the exact fix, for
+example:
+
+```sh
+chmod 0700 /path/it/named
+```
+
+It never changes permissions on a directory you already had — that
+is your call, because other services may share it. The usual fix on
+a fresh VPS is to run Kancil from a private home directory, or
+`chmod 0700` the directory it names, then re-run. The workspace
+must also be separate from the data directory: `workspace =
+".kancil"` (or any workspace containing the state DB, audit log,
+config, or a secret file) is refused by every command, because the
+file jail must never be able to reach them.
 
 A task pipelines through every agent in config order. Re-running the
 exact same task is idempotent — it is skipped rather than paid for
@@ -167,7 +193,7 @@ charges after the snapshot need operator reconciliation.
 kancil init [--config PATH] [--force]
 kancil run [--config PATH] [--dangerous] [--approve-dangerous]
            [--non-interactive] [--force-rerun] [TASK ...]
-kancil status
+kancil status [--verbose]
 kancil log [--limit N] [--task ID] [--verify [--anchor FILE]]
            [--anchor-out FILE] [--replay TASKID]
 kancil approve ID

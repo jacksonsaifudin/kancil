@@ -17,3 +17,6 @@ kancil.toml
 
 # Boss delivery package (binary + zip, not source)
 kiriman/
+
+# Release staging (binaries, draft posts)
+sebar/

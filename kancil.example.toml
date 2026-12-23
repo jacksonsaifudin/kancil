@@ -10,6 +10,8 @@ name = "demo-team"
 # if you copy this example by hand, replace "alice" with your username.
 operators = ["alice"]
 # Workspace jail root for the file tools (file_list/read/write/delete).
+# Must stay separate from the data directory (.kancil): a workspace
+# containing the state DB, audit log, config, or secrets is refused.
 workspace = "workspace"
 # Day-cap boundary timezone (recorded at init). Supported: "UTC",
 # "Asia/Jakarta", "Asia/Makassar", "Asia/Jayapura", or a fixed "+07:00"

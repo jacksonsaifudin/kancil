@@ -53,6 +53,8 @@ name = "demo-team"
 # and the current user must be listed. `kancil init` fills in your user.
 operators = ["alice"]
 # Workspace jail root for the file tools (file_list/read/write/delete).
+# Must stay separate from the data directory (.kancil): a workspace
+# containing the state DB, audit log, config, or secrets is refused.
 workspace = "workspace"
 # Day-cap boundary timezone (recorded at init). Supported: "UTC",
 # "Asia/Jakarta", "Asia/Makassar", "Asia/Jayapura", or a fixed "+07:00"
@@ -4553,12 +4555,18 @@ pub fn check_trusted_ancestor(path: &Path, mode: u32, uid: u32) -> Result<(), St
         return Err(format!(
             "ancestor directory {} is group/world-writable without the sticky \
              bit; others could rename private entries inside it. Refusing \
-             without changing its permissions (fix it deliberately, e.g. \
-             chmod 0700, or choose a private path)",
-            path.display()
+             without changing its permissions (fix it deliberately: \
+             chmod 0700 -- '{}', or choose a private path)",
+            path.display(),
+            shell_quote_path(path)
         ));
     }
     Ok(())
+}
+
+/// Single-quote a path for copy-paste into a shell command.
+pub fn shell_quote_path(path: &Path) -> String {
+    path.display().to_string().replace('\'', "'\\''")
 }
 
 /// Ensure a data directory exists privately: created 0700, existing
@@ -4687,9 +4695,10 @@ pub fn ensure_private_dir(dir: &Path) -> Result<(), String> {
         if mode & 0o077 != 0 {
             return Err(format!(
                 "data directory {} has mode {mode:03o}, not private 0700; \
-                 refusing without changing its permissions (chmod 0700 \
-                 it deliberately, or choose a private directory)",
-                dir.display()
+                 refusing without changing its permissions (fix it \
+                 deliberately: chmod 0700 -- '{}', or choose a private directory)",
+                dir.display(),
+                shell_quote_path(dir)
             ));
         }
     }
@@ -8117,8 +8126,20 @@ pub fn backup(
     // parse; backup never re-reads the config file, so a concurrent
     // config/key-source change cannot produce a snapshot whose
     // stored config selects a different key than the one used.
-    // Destination must not alias or contain live state/log/config.
+    // Destination must not alias or contain live state/log/config,
+    // and must not sit inside the workspace: the snapshot holds the
+    // full DB, and jailed file tools must never be able to read it.
     let dir_id = resolve_path_identity(dir);
+    let ws_id = resolve_path_identity(&config.workspace_path());
+    if dir_id.starts_with(&ws_id) || ws_id.starts_with(&dir_id) {
+        return Err(format!(
+            "backup dir {} overlaps the workspace {}; refusing (the \
+             snapshot contains the full state DB and must stay out of \
+             reach of the file tools)",
+            dir.display(),
+            config.workspace_path().display()
+        ));
+    }
     for (label, path) in [
         ("state DB", state_path),
         ("audit log", log_path),
@@ -11370,6 +11391,18 @@ pub fn resolve_path_identity(path: &Path) -> PathBuf {
 /// Refuse a workspace that overlaps protected files: the jail must
 /// never be able to name the state DB (or its WAL/SHM sidecars), the
 /// audit log, or any configured secret file.
+/// Public entry point so every CLI command can reject a workspace
+/// that overlaps state, audit, config, or secrets before doing
+/// anything — not just `run`. Pure path check: creates nothing.
+pub fn validate_workspace_separation(
+    config: &Config,
+    state_path: &Path,
+    log_path: &Path,
+    config_path: Option<&Path>,
+) -> Result<(), String> {
+    check_workspace_separation(config, state_path, log_path, config_path)
+}
+
 fn check_workspace_separation(
     config: &Config,
     state_path: &Path,
@@ -11377,7 +11410,6 @@ fn check_workspace_separation(
     config_path: Option<&Path>,
 ) -> Result<(), String> {
     let workspace = config.workspace_path();
-    ensure_private_dir(&workspace)?;
     let ws = resolve_path_identity(&workspace);
     let mut protected: Vec<(String, PathBuf)> = vec![
         ("state DB".to_string(), state_path.to_path_buf()),
@@ -12973,9 +13005,13 @@ pub fn run_jobs(
             validate_endpoint_with_config(config, agent)?;
         }
     }
+    // Separation is a config validity rule, not a tools-only rule:
+    // a workspace over the data directory is refused even when no
+    // agent has file tools today.
+    check_workspace_separation(config, state_path, log_path, options.config_path.as_deref())?;
     let any_tools = config.agents.iter().any(|a| !a.tools.is_empty());
     let jail = if any_tools {
-        check_workspace_separation(config, state_path, log_path, options.config_path.as_deref())?;
+        ensure_private_dir(&config.workspace_path())?;
         Some(Jail::open(
             &config.workspace_path(),
             config.tools.file.max_read_bytes(),

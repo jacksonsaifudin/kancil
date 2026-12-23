@@ -244,3 +244,100 @@ fn invalid_config_is_a_clean_error() {
     let stderr = String::from_utf8_lossy(&out.stderr).to_string();
     assert!(stderr.contains("at least one"), "{stderr}");
 }
+
+#[test]
+fn workspace_over_data_dir_is_refused_by_every_command() {
+    // Regression: workspace = ".kancil" (the data directory itself)
+    // was refused by `run` but blessed by `status`. Every command
+    // that loads the config must refuse it the same way.
+    let dir = workdir("ws-overlap");
+    assert!(kancil(&dir, &["init"]).status.success());
+    let config = std::fs::read_to_string(dir.join("kancil.toml")).unwrap();
+    let broken = config.replace("workspace = \"workspace\"", "workspace = \".kancil\"");
+    assert_ne!(config, broken, "example config workspace line changed");
+    std::fs::write(dir.join("kancil.toml"), broken).unwrap();
+    for args in [
+        vec!["status"],
+        vec!["status", "--verbose"],
+        vec!["run", "hello"],
+        vec!["init"],
+        vec!["task", "list"],
+        vec!["budget", "export"],
+        vec!["provider", "check"],
+        vec!["backup"],
+        vec!["log"],
+    ] {
+        let out = kancil(&dir, &args);
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "{args:?} must refuse workspace=.kancil: {} {}",
+            stdout(&out),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}
+
+#[test]
+fn status_is_short_by_default_and_detailed_with_verbose() {
+    let dir = workdir("status-short");
+    assert!(kancil(&dir, &["init"]).status.success());
+    assert!(kancil(&dir, &["run", "Plan a launch checklist"])
+        .status
+        .success());
+    let short = stdout(&kancil(&dir, &["status"]));
+    assert!(short.contains("spent today"), "{short}");
+    assert!(short.contains("held today"), "{short}");
+    assert!(short.contains("kancil status --verbose"), "{short}");
+    assert!(!short.contains("precondition"), "{short}");
+    let verbose = stdout(&kancil(&dir, &["status", "--verbose"]));
+    assert!(verbose.contains("loop bounds"), "{verbose}");
+    assert!(
+        short.lines().count() < verbose.lines().count(),
+        "short {} lines vs verbose {} lines",
+        short.lines().count(),
+        verbose.lines().count()
+    );
+}
+
+#[test]
+fn backup_into_workspace_is_refused() {
+    // The snapshot holds the full state DB; placing it inside the
+    // workspace would hand it to the jailed file tools.
+    let dir = workdir("backup-ws");
+    assert!(kancil(&dir, &["init"]).status.success());
+    assert!(kancil(&dir, &["run", "hello"]).status.success());
+    let out = kancil(&dir, &["backup", "workspace/bak"]);
+    assert_eq!(out.status.code(), Some(2), "{}", stdout(&out));
+    assert!(!dir.join("workspace/bak/state.db").exists());
+    // A backup outside the workspace still works.
+    let out = kancil(&dir, &["backup", "bak-outside"]);
+    assert!(out.status.success(), "{}", stdout(&out));
+}
+
+#[test]
+fn restore_from_workspace_is_refused_even_if_backup_config_lies() {
+    // The backed config is untrusted: editing its workspace field
+    // must not launder a backup that sat inside the real workspace.
+    let dir = workdir("restore-ws");
+    assert!(kancil(&dir, &["init"]).status.success());
+    assert!(kancil(&dir, &["run", "hello"]).status.success());
+    assert!(kancil(&dir, &["backup", "bak"]).status.success());
+    // Move the backup into the workspace and lie in its config.
+    std::fs::rename(dir.join("bak"), dir.join("workspace/bak")).unwrap();
+    let backed = dir.join("workspace/bak/kancil.toml");
+    let text = std::fs::read_to_string(&backed).unwrap();
+    std::fs::write(
+        &backed,
+        text.replace("workspace = \"workspace\"", "workspace = \"elsewhere\""),
+    )
+    .unwrap();
+    let out = kancil(&dir, &["restore", "workspace/bak", "--force"]);
+    assert_eq!(
+        out.status.code(),
+        Some(2),
+        "{} {}",
+        stdout(&out),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}

@@ -68,6 +68,7 @@
         <div><label for="pin">Input $ / 1M</label><input id="pin" type="number" min="0" step="0.01" value="1.25"></div>
         <div><label for="pout">Output $ / 1M</label><input id="pout" type="number" min="0" step="0.01" value="10"></div>
       </div>
+      <p style="color:var(--muted);font-size:13.5px;margin:14px 0 0">A <strong style="color:var(--text)">token</strong> is roughly ¾ of a word. Input = what you send the model (prompt + context), output = what it replies. One agent call with a fat context easily sends 4,000 input tokens. Don't know yours? Keep the defaults — they're typical — then check your provider bill.</p>
       <div class="row">
         <div><label for="tin">Input tokens / call</label><input id="tin" type="number" min="0" step="100" value="4000"></div>
         <div><label for="tout">Output tokens / call</label><input id="tout" type="number" min="0" step="100" value="800"></div>
@@ -93,11 +94,13 @@
     </section>
 
     <section class="panel full">
+      <h2>Stop the burn — what Kancil is</h2>
+      <p style="color:var(--muted);margin:0 0 14px"><a href="https://github.com/jacksonsaifudin/kancil" style="color:var(--text)">Kancil</a> is a single-binary Rust runtime for agent teams on a cheap VPS. Before every provider call it reserves the worst-case cost against your caps; if it doesn't fit, the call never happens. A crash can't double-spend, and an uncertain charge is held for you to resolve — never auto-retried. The config below is the cap from this calculator, ready to paste.</p>
       <h2>Hard-cap config — paste into kancil.toml</h2>
       <pre id="toml"></pre>
       <p style="margin:16px 0 0"><button id="copy" type="button">Copy config</button>
       <span id="copied" style="color:var(--muted);margin-left:10px"></span></p>
-      <p style="color:var(--muted);margin:14px 0 0">This is for <a href="https://github.com/jacksonsaifudin/kancil" style="color:var(--text)">Kancil</a>, a single-binary Rust runtime that reserves the worst-case cost <em>before</em> every call. If it doesn't fit the cap, the call never happens. No surprise bill, no double-spend after a crash. That's the whole point.</p>
+      <p style="color:var(--muted);margin:14px 0 0">That's the whole point: enforce the cap in code, not in hope.</p>
     </section>
 
     <section class="panel full cta">

@@ -492,7 +492,7 @@ fn cli_operators_provider_check_budget_and_backup() {
     assert!(out.status.success(), "{}", stderr(&out));
     let out = kancil(&dir, &["log", "--verify"]);
     assert!(out.status.success(), "{}", stderr(&out));
-    let out = kancil(&dir, &["status"]);
+    let out = kancil(&dir, &["status", "--verbose"]);
     assert!(out.status.success(), "{}", stderr(&out));
     assert!(
         stdout(&out).contains("tasks finished: 1"),

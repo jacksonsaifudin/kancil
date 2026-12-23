@@ -11,8 +11,9 @@
 use kancil::{
     agent_secret_status, audit_key, cli_task_id, current_username, ensure_private_dir, log_stats,
     parse_usd_to_micro, provider_check, proxy_status_line, read_log_tail, resolve_path_identity,
-    run_jobs, sanitize_terminal, sidecar_path, verify_log_with_options, AuditAnchor, Config, Job,
-    RunOptions, Store, DEFAULT_CONFIG_PATH, DEFAULT_LOG_PATH, EXAMPLE_CONFIG,
+    run_jobs, sanitize_terminal, sidecar_path, validate_workspace_separation,
+    verify_log_with_options, AuditAnchor, Config, Job, RunOptions, Store, DEFAULT_CONFIG_PATH,
+    DEFAULT_LOG_PATH, EXAMPLE_CONFIG,
 };
 
 /// Bounded read of a regular file only (FIFO/special files refused
@@ -122,9 +123,12 @@ COMMANDS:
                          pipelines through every agent in config order.
                          Without tasks, [[tasks]] from the config run in order.
                          Completed tasks are not repeated (see --force-rerun)
-    status               Team, operators, agents, caps, settled/reserved/
-                         call_started/unknown, pending approvals, unknown
-                         reservations with age, audit backlog and anchor
+    status               Short summary: team, agents, today's spend and
+                         held money, caps, approvals waiting, uncertain
+                         charges held, audit entries
+    status --verbose     Full detail: operators, loop bounds, per-agent
+                         secrets, settled/reserved/call_started/unknown
+                         totals, approval preconditions, audit anchor
     log                  Show recent audit entries in sequence order
     log --verify         Verify the audit hash chain (tamper detection)
     log --verify --anchor FILE [--allow-legacy-until SEQ]
@@ -171,6 +175,7 @@ OPTIONS:
     --non-interactive    run: never prompt; approvals must be recorded
     --force-rerun        run: repeat tasks already recorded complete
                          (never bypasses an unknown reservation)
+    --verbose            status: full detail instead of the short summary
     --limit N            log: entries to show (default: 20)
     --task ID            log: only entries for this task id
     --agent NAME         provider check: only this agent
@@ -212,6 +217,7 @@ struct Args {
     force: bool,
     force_rerun: bool,
     clear: bool,
+    verbose: bool,
     positional: Vec<String>,
 }
 
@@ -263,6 +269,7 @@ fn parse_args(rest: &[String]) -> Result<Args, String> {
             "--force" => args.force = true,
             "--force-rerun" => args.force_rerun = true,
             "--clear" => args.clear = true,
+            "--verbose" => args.verbose = true,
             "-h" | "--help" => args.positional.push("--help".to_string()),
             other if other.starts_with("--") => {
                 return Err(format!("unknown option: {other} (see `kancil --help`)"));
@@ -285,6 +292,13 @@ type LoadedConfig = (Config, Vec<(String, u32)>);
 fn load_config(args: &Args) -> Result<LoadedConfig, (String, u8)> {
     let config = Config::load(&config_path(args)).map_err(|e| (e, 2))?;
     let operators = config.validate_operators().map_err(|e| (e, 2))?;
+    // A workspace overlapping state/audit/config/secrets is a config
+    // error for every command, not just `run`: `status` must not
+    // bless a config that `run` would refuse.
+    let log_path = config.log_path(args.log.as_deref());
+    let state_path = config.state_path(args.state.as_deref(), &log_path);
+    validate_workspace_separation(&config, &state_path, &log_path, Some(&config_path(args)))
+        .map_err(|e| (e, 2))?;
     Ok((config, operators))
 }
 
@@ -313,9 +327,11 @@ fn cmd_init(args: &Args) -> Result<(), (String, u8)> {
         let config = Config::load(&path).map_err(|e| (e, 2))?;
         let operators = config.validate_operators().map_err(|e| (e, 2))?;
         let workspace = config.workspace_path();
-        ensure_private_dir(&workspace).map_err(|e| (e, 2))?;
         let log_path = config.log_path(args.log.as_deref());
         let state_path = config.state_path(args.state.as_deref(), &log_path);
+        validate_workspace_separation(&config, &state_path, &log_path, Some(&path))
+            .map_err(|e| (e, 2))?;
+        ensure_private_dir(&workspace).map_err(|e| (e, 2))?;
         let key = audit_key(&config).map_err(|e| (e, 2))?;
         let mut store = Store::open(&state_path, &log_path, key).map_err(|e| (e, 2))?;
         store
@@ -480,18 +496,98 @@ fn cmd_run(args: &Args) -> Result<bool, (String, u8)> {
     Ok(report.success())
 }
 
+/// USD with up to 6 decimals, trailing zeros trimmed (min 2):
+/// a sub-cent cap must never display as $0.00.
+fn fmt_usd(value: f64) -> String {
+    let text = format!("{value:.6}");
+    let trimmed = text.trim_end_matches('0');
+    let trimmed = trimmed.trim_end_matches('.');
+    match trimmed.split('.').nth(1) {
+        Some(frac) if frac.len() >= 2 => trimmed.to_string(),
+        Some(frac) => format!("{trimmed}{}", "0".repeat(2 - frac.len())),
+        None => format!("{trimmed}.00"),
+    }
+}
+
 fn cmd_status(args: &Args) -> Result<(), (String, u8)> {
     let (config, operators) = load_config(args)?;
     let (mut store, log_path, state_path) = open_store(args, &config, &operators)?;
     store.recover(&config.team.name).map_err(|e| (e, 2))?;
     let stats = log_stats(&log_path).map_err(|e| (e, 2))?;
+    if !args.verbose {
+        // Short, plain-language summary for a first-time operator.
+        // `--verbose` keeps every detail line below.
+        let today = config.budget_date();
+        let day = store.budget_totals(Some(&today)).map_err(|e| (e, 2))?;
+        let pending = store.pending_approvals().map_err(|e| (e, 2))?;
+        let unknown = store.unknown_reservations().map_err(|e| (e, 2))?;
+        let held_micro = day.reserved_micro + day.call_started_micro + day.unknown_micro;
+        println!("team: {}", sanitize_terminal(&config.team.name));
+        println!(
+            "agents: {}",
+            config
+                .agents
+                .iter()
+                .map(|a| sanitize_terminal(&a.name))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+        println!(
+            "spent today ({today}): ${:.6} ({} tokens, settled = final charge)",
+            day.settled_micro as f64 / 1e6,
+            day.settled_tokens
+        );
+        println!(
+            "held today: ${:.6} (reserved before calls + uncertain charges; \
+             held money still counts against your caps)",
+            held_micro as f64 / 1e6
+        );
+        match config.team.max_cost_usd_per_day {
+            Some(max) => println!("daily money cap: ${}", fmt_usd(max)),
+            None => println!("daily money cap: none set (set max_cost_usd_per_day)"),
+        }
+        if let Some(max) = config.team.max_cost_usd {
+            println!("global money cap: ${}", fmt_usd(max));
+        }
+        println!("pending approvals: {}", pending.len());
+        for approval in &pending {
+            println!(
+                "  - approval {} task {}: \"{}\" (kancil approve {} / kancil reject {})",
+                approval.id,
+                approval.task_id,
+                store.safe_preview(&config, &approval.prompt),
+                approval.id,
+                approval.id
+            );
+        }
+        println!("unknown reservations held: {}", unknown.len());
+        for reservation in &unknown {
+            println!(
+                "  - reservation {} agent {}: ${:.6} possibly charged, not \
+                 retried automatically (resolve: kancil budget resolve {} \
+                 --charged <usd>|--not-charged --reason \"...\")",
+                reservation.id,
+                sanitize_terminal(&reservation.agent),
+                reservation.reserved_micro as f64 / 1e6,
+                reservation.id
+            );
+        }
+        println!(
+            "audit entries: {} (kancil log --verify to check)",
+            stats.entries
+        );
+        println!("total tokens recorded: {}", stats.total_tokens);
+        println!("workspace: {}", config.workspace_path().display());
+        println!("full detail: kancil status --verbose");
+        return Ok(());
+    }
 
     println!(
         "warning: single-user CLI mode (no daemon, no OS-user separation yet); \
          anyone running as this OS user can read the state — see README \
          \"Honest v1 limits\""
     );
-    println!("team: {}", config.team.name);
+    println!("team: {}", sanitize_terminal(&config.team.name));
     println!(
         "operators: {}",
         operators
@@ -1118,6 +1214,8 @@ fn cmd_backup(args: &Args) -> Result<bool, (String, u8)> {
     let operators = config.validate_operators().map_err(|e| (e, 2))?;
     let log_path = config.log_path(args.log.as_deref());
     let state_path = config.state_path(args.state.as_deref(), &log_path);
+    validate_workspace_separation(&config, &state_path, &log_path, Some(&cfg_path))
+        .map_err(|e| (e, 2))?;
     let key = audit_key(&config).map_err(|e| (e, 2))?;
     {
         let mut store = Store::open(&state_path, &log_path, key.clone()).map_err(|e| (e, 2))?;
@@ -1188,6 +1286,43 @@ fn cmd_restore(args: &Args) -> Result<bool, (String, u8)> {
     backed.validate_operators().map_err(|e| (e, 2))?;
     let log_path = backed.log_path(None);
     let state_path = backed.state_path(None, &log_path);
+    validate_workspace_separation(&backed, &state_path, &log_path, Some(&cfg_path))
+        .map_err(|e| (e, 2))?;
+    // A backup inside the workspace was reachable by jailed file
+    // tools; its manifest is unsigned, so refuse to restore from
+    // there rather than trusting possibly agent-tampered bytes.
+    // Check the CURRENT config's workspace too: the backed config
+    // is itself untrusted, so its workspace field alone proves
+    // nothing about where the backup sat.
+    if cfg_path.exists() {
+        let (current, _) = load_config(args)?;
+        let dir_id = resolve_path_identity(&PathBuf::from(dir));
+        let ws_id = resolve_path_identity(&current.workspace_path());
+        if dir_id.starts_with(&ws_id) {
+            return Err((
+                format!(
+                    "backup dir {dir} is inside the current workspace {}; \
+                     refusing to restore from a location file tools could reach",
+                    current.workspace_path().display()
+                ),
+                2,
+            ));
+        }
+    }
+    {
+        let dir_id = resolve_path_identity(&PathBuf::from(dir));
+        let ws_id = resolve_path_identity(&backed.workspace_path());
+        if dir_id.starts_with(&ws_id) {
+            return Err((
+                format!(
+                    "backup dir {dir} is inside the workspace {}; refusing \
+                     to restore from a location file tools could reach",
+                    backed.workspace_path().display()
+                ),
+                2,
+            ));
+        }
+    }
     let mut extra_fences: Vec<PathBuf> = Vec::new();
     if cfg_path.exists() {
         let (config, operators) = load_config(args)?;

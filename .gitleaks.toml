@@ -1,0 +1,12 @@
+title = "kancil"
+
+[extend]
+useDefault = true
+
+# Test fixtures name environment variables (api_key_env='KANCIL_...'),
+# they are not keys. Allowlist only that exact shape.
+[allowlist]
+description = "env var names in test fixtures"
+regexes = [
+  '''^KANCIL_[A-Z0-9_]+$''',
+]
