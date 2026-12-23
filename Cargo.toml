@@ -1,0 +1,38 @@
+[package]
+name = "kancil"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Kancil — a lightweight single-binary Rust runtime for multi-agent teams on cheap VPS and phones."
+repository = "https://github.com/jacksonsaifudin/kancil"
+
+[features]
+default = ["mock-test-behaviours"]
+mock-test-behaviours = []
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+ureq = { version = "2", features = ["json", "tls"], default-features = false }
+# TLS roots: webpki roots PLUS the operator's system CA store, so an
+# egress proxy that re-signs TLS with a locally installed CA works
+# without weakening verification.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+webpki-roots = "0.26"
+rustls-native-certs = "0.8"
+# Local date for the per-day budget guard, pid liveness for recovery.
+libc = "0.2"
+# Durable state: SQLite WAL, bundled so the binary stays self-contained.
+rusqlite = { version = "0.41", features = ["bundled"] }
+
+[dev-dependencies]
+serde_json = "1"
+proptest = "1"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"

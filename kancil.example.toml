@@ -1,0 +1,131 @@
+# Kancil team configuration.
+# Run it offline right away:  kancil run "Plan a launch checklist"
+# The mock provider needs no API key and no network.
+
+[team]
+name = "demo-team"
+# Operator usernames allowed to approve/reject/resolve/cancel. Validated
+# at every start: an empty list or an unknown username refuses to start,
+# and the current user must be listed. `kancil init` fills in your user;
+# if you copy this example by hand, replace "alice" with your username.
+operators = ["alice"]
+# Workspace jail root for the file tools (file_list/read/write/delete).
+workspace = "workspace"
+# Day-cap boundary timezone (recorded at init). Supported: "UTC",
+# "Asia/Jakarta", "Asia/Makassar", "Asia/Jayapura", or a fixed "+07:00"
+# offset; anything else refuses to start rather than guessing the day.
+# budget_timezone = "Asia/Jakarta"
+# Agent loop bounds (liveness, on top of the money caps).
+# max_steps = 25            # provider turns per task
+# max_tool_calls = 50       # tool calls per task
+# deadline_secs = 1800      # wall clock per task
+# max_delegations = 8       # worker agents after the supervisor, depth 1
+# Global hard caps across all recorded runs (reservation-enforced).
+max_total_tokens = 100000
+# Optional money guards. Money is tracked in integer micro-USD. If any
+# money cap is set, every agent used must have COMPLETE pricing (input,
+# output, cached-input and reasoning micro-USD per 1k tokens plus the
+# per-request fee; zero is allowed, absence is not), or the run is
+# refused (fail-closed). A model that is genuinely free must say so with
+# local_zero_cost = true instead of omitting prices.
+# max_cost_usd = 5.00             # global
+# max_cost_usd_per_day = 1.00     # per local calendar day
+# max_tokens_per_day = 200000
+# max_cost_usd_per_task = 0.25    # per task, all its steps
+# max_tokens_per_task = 5000      # per task, all its steps
+# log_path = ".kancil/log.jsonl"
+# state_path = ".kancil/state.db"
+# timeout_secs = 60
+# approval_ttl_secs = 900         # dangerous-task approvals expire
+# Audit log is HMAC-chained when a key is available, else SHA-256 chained.
+# audit_key_env = "KANCIL_AUDIT_KEY"
+# audit_key_file = "/path/to/audit.key"   # must be mode 0600
+# Optional HTTP proxy for provider calls (opt-in only; ambient proxy
+# environment variables are ignored unless use_env_proxy is set).
+# Choose AT MOST ONE of the three. The proxy scheme must be http://
+# with an explicit port; https:// (TLS to the proxy) and socks proxies
+# are refused, never silently downgraded.
+# proxy_url = "http://proxy.example.com:3128"  # no credentials in TOML
+# proxy_url_env = "KANCIL_PROXY_URL"  # env var holding the full proxy
+#   URL; credentials (userinfo) are allowed there only, e.g.
+#   http://user:password@proxy.example.com:3128
+# use_env_proxy = true  # read HTTPS_PROXY/https_proxy (https targets)
+#   or HTTP_PROXY/http_proxy (http targets), then ALL_PROXY/all_proxy;
+#   NO_PROXY/no_proxy bypasses matching hosts to a direct connection.
+# Tasks containing any of these phrases need human approval.
+dangerous_keywords = ["delete production", "drop database"]
+
+[[agents]]
+name = "researcher"
+role = "You research the task and report the key facts briefly."
+provider = "mock"
+model = "mock-1"
+max_tokens_per_task = 1000
+# Built-in tools this agent may call (deny-by-default; delete always
+# needs exact-action human approval bound to the file's current hash).
+tools = ["file_list", "file_read", "file_write", "file_delete"]
+# Complete example pricing (micro-USD per 1k tokens) so the money guard
+# can be tried with mock agents: $0.001/1k in, $0.002/1k out.
+price_input_micro_per_1k = 1000
+price_output_micro_per_1k = 2000
+price_cached_input_micro_per_1k = 100
+price_reasoning_micro_per_1k = 2000
+price_per_request_micro = 0
+price_version = "2026-12-22"
+# Test-only mock behaviours (documented, off by default):
+# mock_delay_ms = 5000   # slow reply, for crash testing
+# mock_timeout = true    # timeout after a possible charge -> unknown
+
+[[agents]]
+name = "writer"
+role = "You turn research into a clear, short final answer."
+provider = "mock"
+model = "mock-1"
+max_tokens_per_task = 1000
+tools = ["file_list", "file_read", "file_write"]
+price_input_micro_per_1k = 1000
+price_output_micro_per_1k = 2000
+price_cached_input_micro_per_1k = 100
+price_reasoning_micro_per_1k = 2000
+price_per_request_micro = 0
+price_version = "2026-12-22"
+
+[tools.file]
+max_read_bytes = 262144
+max_write_bytes = 262144
+max_list_entries = 200
+delete_requires_approval = true # always true in v1; false is refused
+
+# Used only when `kancil run` is called without task arguments.
+# Each task goes to its assigned agent, in order.
+[[tasks]]
+id = "research-1"
+agent = "researcher"
+prompt = "List three risks of launching on a Friday."
+
+[[tasks]]
+id = "write-1"
+agent = "writer"
+prompt = "Write a two-sentence launch announcement."
+
+# A real provider looks like this. The key comes from the environment or
+# a 0600 file only; it is never written in this config.
+# [[agents]]
+# name = "planner"
+# role = "You plan carefully."
+# provider = "openai"
+# model = "gpt-4o-mini"
+# base_url = "https://api.openai.com/v1"
+# api_key_env = "OPENAI_API_KEY"
+# api_key_file = "/path/to/openai.key"   # alternative, must be mode 0600
+# max_tokens_per_task = 2000
+# price_input_micro_per_1k = 150
+# price_output_micro_per_1k = 600
+# price_cached_input_micro_per_1k = 15
+# price_reasoning_micro_per_1k = 600
+# price_per_request_micro = 0
+# price_version = "2026-12-22"
+# allow_private_endpoint = true   # only for local inference on private IPs
+# rejection_before_processing_statuses = [429, 503]  # only if the provider
+#   documents these as rejected before processing; undeclared 5xx/timeout
+#   after sending is ambiguous -> unknown, never auto-retried

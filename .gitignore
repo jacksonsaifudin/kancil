@@ -1,0 +1,19 @@
+# Rust build output
+/target/
+
+# Local Kancil state
+.kancil/
+kancil.toml
+*.db*
+*.restore-journal
+*.jsonl.lock
+
+# Local scratch
+.tmp/
+
+# Editor / OS noise
+*.swp
+.DS_Store
+
+# Boss delivery package (binary + zip, not source)
+kiriman/
