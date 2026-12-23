@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent Budget Calculator — blacktoshi</title>
+<meta name="description" content="Free calculator: what your agents actually cost per day, and the hard cap config to stop the bleeding. No signup, runs in your browser.">
+<style>
+  :root{--bg:#0b0b0f;--panel:#14141c;--line:#262633;--text:#f2f2f5;--muted:#9a9aad;--red:#e5484d;--amber:#f5a524;--green:#30a46c;--accent:#fff}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);font:16px/1.55 -apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+  .wrap{max-width:920px;margin:0 auto;padding:32px 20px 64px}
+  header{border-bottom:3px solid var(--red);padding-bottom:20px;margin-bottom:28px}
+  .brand{font-weight:800;letter-spacing:.14em;font-size:13px;color:var(--muted)}
+  h1{font-size:clamp(30px,6vw,48px);line-height:1.08;margin:10px 0 8px}
+  h1 .red{color:var(--red)}
+  .sub{color:var(--muted);max-width:640px;margin:0}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:20px}
+  @media(max-width:720px){.grid{grid-template-columns:1fr}}
+  .panel{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:22px}
+  .panel h2{margin:0 0 16px;font-size:15px;letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
+  label{display:block;font-size:13px;color:var(--muted);margin:14px 0 5px}
+  label:first-of-type{margin-top:0}
+  input,select{width:100%;background:#0e0e14;border:1px solid var(--line);border-radius:9px;color:var(--text);padding:11px 12px;font-size:16px}
+  input:focus,select:focus{outline:2px solid var(--red);outline-offset:1px}
+  .row{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  .big{font-size:44px;font-weight:800;line-height:1;margin:4px 0 2px}
+  .big small{font-size:16px;color:var(--muted);font-weight:600}
+  .stats{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:18px}
+  .stat{background:#0e0e14;border:1px solid var(--line);border-radius:10px;padding:12px 14px}
+  .stat .k{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.08em}
+  .stat .v{font-size:21px;font-weight:750;margin-top:2px}
+  .verdict{margin-top:18px;border-radius:10px;padding:13px 15px;font-weight:650}
+  .verdict.ok{background:rgba(48,164,108,.14);color:#5fd598}
+  .verdict.warn{background:rgba(245,165,36,.14);color:#ffb84d}
+  .verdict.bad{background:rgba(229,72,77,.16);color:#ff8589}
+  pre{background:#0e0e14;border:1px solid var(--line);border-radius:10px;padding:16px;overflow:auto;font-size:13.5px;line-height:1.6;margin:0}
+  button{background:var(--red);color:#fff;border:0;border-radius:9px;padding:12px 18px;font-size:15px;font-weight:700;cursor:pointer}
+  button:active{transform:translateY(1px)}
+  .full{grid-column:1/-1}
+  .cta{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between}
+  .cta p{margin:0;color:var(--muted);max-width:560px}
+  .cta strong{color:var(--text)}
+  a.btn{display:inline-block;background:var(--accent);color:#000;text-decoration:none;font-weight:800;border-radius:9px;padding:12px 18px}
+  footer{margin-top:36px;color:var(--muted);font-size:13.5px;border-top:1px solid var(--line);padding-top:18px}
+  footer a{color:var(--text)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="brand">BLACKTOSHI · FREE TOOL · NO SIGNUP</div>
+    <h1>Your agents are <span class="red">burning money.</span><br>Do the math before they do.</h1>
+    <p class="sub">Plug in your model prices and call volume. Get the real daily burn, how fast you hit your cap, and a ready-to-paste hard-cap config. Everything runs in your browser — nothing is sent anywhere.</p>
+  </header>
+
+  <div class="grid">
+    <section class="panel">
+      <h2>Your setup</h2>
+      <label for="preset">Price tier preset ($ per 1M tokens)</label>
+      <select id="preset">
+        <option value="0.15,0.60">Cheap — $0.15 in / $0.60 out</option>
+        <option value="1.25,10" selected>Mid — $1.25 in / $10 out</option>
+        <option value="5,25">Frontier — $5 in / $25 out</option>
+        <option value="custom">Custom prices</option>
+      </select>
+      <div class="row">
+        <div><label for="pin">Input $ / 1M</label><input id="pin" type="number" min="0" step="0.01" value="1.25"></div>
+        <div><label for="pout">Output $ / 1M</label><input id="pout" type="number" min="0" step="0.01" value="10"></div>
+      </div>
+      <div class="row">
+        <div><label for="tin">Input tokens / call</label><input id="tin" type="number" min="0" step="100" value="4000"></div>
+        <div><label for="tout">Output tokens / call</label><input id="tout" type="number" min="0" step="100" value="800"></div>
+      </div>
+      <div class="row">
+        <div><label for="agents">Agents running</label><input id="agents" type="number" min="1" step="1" value="3"></div>
+        <div><label for="calls">Calls / agent / day</label><input id="calls" type="number" min="0" step="1" value="50"></div>
+      </div>
+      <label for="cap">Your hard cap ($ / day) — the line they may not cross</label>
+      <input id="cap" type="number" min="0" step="0.5" value="5">
+    </section>
+
+    <section class="panel">
+      <h2>The damage</h2>
+      <div class="big"><span id="perDay">$0</span> <small>/ day</small></div>
+      <div class="stats">
+        <div class="stat"><div class="k">Per call</div><div class="v" id="perCall">–</div></div>
+        <div class="stat"><div class="k">Per month (30d)</div><div class="v" id="perMonth">–</div></div>
+        <div class="stat"><div class="k">Calls until cap</div><div class="v" id="untilCap">–</div></div>
+        <div class="stat"><div class="k">Cap used by plan</div><div class="v" id="capPct">–</div></div>
+      </div>
+      <div class="verdict ok" id="verdict">–</div>
+    </section>
+
+    <section class="panel full">
+      <h2>Hard-cap config — paste into kancil.toml</h2>
+      <pre id="toml"></pre>
+      <p style="margin:16px 0 0"><button id="copy" type="button">Copy config</button>
+      <span id="copied" style="color:var(--muted);margin-left:10px"></span></p>
+      <p style="color:var(--muted);margin:14px 0 0">This is for <a href="https://github.com/jacksonsaifudin/kancil" style="color:var(--text)">Kancil</a>, a single-binary Rust runtime that reserves the worst-case cost <em>before</em> every call. If it doesn't fit the cap, the call never happens. No surprise bill, no double-spend after a crash. That's the whole point.</p>
+    </section>
+
+    <section class="panel full cta">
+      <p><strong>More tools like this, no bullshit.</strong><br>Follow <strong>@blackgok1ta</strong> — shipped code, hard numbers, zero hype threads.</p>
+      <a class="btn" href="https://x.com/blackgok1ta">Follow @blackgok1ta</a>
+    </section>
+  </div>
+
+  <footer>
+    Built by blacktoshi · <a href="https://github.com/jacksonsaifudin/kancil">Kancil on GitHub</a> · Prices are estimates you enter — check your provider's current pricing. This page stores nothing.
+  </footer>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const money = v => v >= 100 ? '$' + v.toFixed(0) : v >= 1 ? '$' + v.toFixed(2) : '$' + v.toFixed(4);
+function num(id){ const v = parseFloat($(id).value); return isFinite(v) && v > 0 ? v : 0; }
+
+function calc(){
+  const pin = num('pin'), pout = num('pout'), tin = num('tin'), tout = num('tout');
+  const agents = Math.max(1, num('agents')), calls = num('calls'), cap = num('cap');
+  const perCall = (tin * pin + tout * pout) / 1e6;
+  const callsDay = agents * calls;
+  const perDay = perCall * callsDay;
+  $('perCall').textContent = money(perCall);
+  $('perDay').textContent = money(perDay);
+  $('perMonth').textContent = money(perDay * 30);
+  $('untilCap').textContent = perCall > 0 && cap > 0 ? Math.floor(cap / perCall).toLocaleString('en-US') : '∞';
+  const pct = cap > 0 ? perDay / cap * 100 : 0;
+  $('capPct').textContent = cap > 0 ? pct.toFixed(0) + '%' : 'no cap';
+  const v = $('verdict');
+  if (cap <= 0){ v.className = 'verdict bad'; v.textContent = 'No cap set. One bad loop and you wake up to a four-figure bill. Set a damn cap.'; }
+  else if (perDay > cap){ v.className = 'verdict bad'; v.textContent = 'Your plan blows the cap by ' + money(perDay - cap) + '/day. Cut calls, cut tokens, or raise the cap on purpose — not by accident.'; }
+  else if (pct > 70){ v.className = 'verdict warn'; v.textContent = 'Inside the cap, but one retry storm eats the rest. Reservation before the call is what saves you here.'; }
+  else { v.className = 'verdict ok'; v.textContent = 'Inside the cap with room to spare. Keep it that way — enforce it in code, not in hope.'; }
+
+  const micro = per1M => Math.round(per1M * 1000);
+  const taskCap = Math.max(perCall * 10, 0.01);
+  $('toml').textContent =
+`[team]
+max_cost_usd_per_day = ${cap.toFixed(2)}
+max_cost_usd_per_task = ${taskCap.toFixed(2)}
+max_tokens_per_day = ${Math.round(callsDay * (tin + tout) * 1.2).toLocaleString('en-US').replace(/,/g,'_')}
+
+[[agents]]
+name = "worker"
+# prices: micro-USD per 1k tokens
+price_input_micro_per_1k = ${micro(pin)}
+price_output_micro_per_1k = ${micro(pout)}
+price_cached_input_micro_per_1k = ${micro(pin / 10)}
+price_reasoning_micro_per_1k = ${micro(pout)}
+price_per_request_micro = 0`;
+}
+$('preset').addEventListener('change', e => {
+  if (e.target.value !== 'custom'){
+    const [a, b] = e.target.value.split(',');
+    $('pin').value = a; $('pout').value = b;
+  }
+  calc();
+});
+['pin','pout','tin','tout','agents','calls','cap'].forEach(id => $(id).addEventListener('input', calc));
+$('copy').addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText($('toml').textContent); $('copied').textContent = 'Copied. Go enforce it.'; }
+  catch { $('copied').textContent = 'Copy failed — select the text manually.'; }
+});
+calc();
+</script>
+</body>
+</html>
