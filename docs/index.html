@@ -3,170 +3,937 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Agent Budget Calculator — blacktoshi</title>
-<meta name="description" content="Free calculator: what your agents actually cost per day, and the hard cap config to stop the bleeding. No signup, runs in your browser.">
+<title>Kancil — Hard money caps for agent teams · blacktoshi</title>
+<meta name="description" content="Kancil is a single-binary Rust runtime for agent teams on a cheap VPS. It reserves the worst-case cost before every provider call, so a runaway agent cannot burn your budget. Free calculator included.">
+<meta name="theme-color" content="#0c0a08">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230c0a08'/%3E%3Cpath d='M18 14v36M18 32l16-18M24 30l18 20' stroke='%23ffb020' stroke-width='7' stroke-linecap='round' fill='none'/%3E%3C/svg%3E">
 <style>
-  :root{--bg:#0b0b0f;--panel:#14141c;--line:#262633;--text:#f2f2f5;--muted:#9a9aad;--red:#e5484d;--amber:#f5a524;--green:#30a46c;--accent:#fff}
-  *{box-sizing:border-box}
-  body{margin:0;background:var(--bg);color:var(--text);font:16px/1.55 -apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
-  .wrap{max-width:920px;margin:0 auto;padding:32px 20px 64px}
-  header{border-bottom:3px solid var(--red);padding-bottom:20px;margin-bottom:28px}
-  .brand{font-weight:800;letter-spacing:.14em;font-size:13px;color:var(--muted)}
-  h1{font-size:clamp(30px,6vw,48px);line-height:1.08;margin:10px 0 8px}
-  h1 .red{color:var(--red)}
-  .sub{color:var(--muted);max-width:640px;margin:0}
-  .grid{display:grid;grid-template-columns:1fr 1fr;gap:20px}
-  @media(max-width:720px){.grid{grid-template-columns:1fr}}
-  .panel{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:22px}
-  .panel h2{margin:0 0 16px;font-size:15px;letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
-  label{display:block;font-size:13px;color:var(--muted);margin:14px 0 5px}
-  label:first-of-type{margin-top:0}
-  input,select{width:100%;background:#0e0e14;border:1px solid var(--line);border-radius:9px;color:var(--text);padding:11px 12px;font-size:16px}
-  input:focus,select:focus{outline:2px solid var(--red);outline-offset:1px}
-  .row{display:grid;grid-template-columns:1fr 1fr;gap:12px}
-  .big{font-size:44px;font-weight:800;line-height:1;margin:4px 0 2px}
-  .big small{font-size:16px;color:var(--muted);font-weight:600}
-  .stats{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:18px}
-  .stat{background:#0e0e14;border:1px solid var(--line);border-radius:10px;padding:12px 14px}
-  .stat .k{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.08em}
-  .stat .v{font-size:21px;font-weight:750;margin-top:2px}
-  .verdict{margin-top:18px;border-radius:10px;padding:13px 15px;font-weight:650}
-  .verdict.ok{background:rgba(48,164,108,.14);color:#5fd598}
-  .verdict.warn{background:rgba(245,165,36,.14);color:#ffb84d}
-  .verdict.bad{background:rgba(229,72,77,.16);color:#ff8589}
-  pre{background:#0e0e14;border:1px solid var(--line);border-radius:10px;padding:16px;overflow:auto;font-size:13.5px;line-height:1.6;margin:0}
-  button{background:var(--red);color:#fff;border:0;border-radius:9px;padding:12px 18px;font-size:15px;font-weight:700;cursor:pointer}
-  button:active{transform:translateY(1px)}
-  .full{grid-column:1/-1}
-  .cta{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between}
-  .cta p{margin:0;color:var(--muted);max-width:560px}
-  .cta strong{color:var(--text)}
-  a.btn{display:inline-block;background:var(--accent);color:#000;text-decoration:none;font-weight:800;border-radius:9px;padding:12px 18px}
-  footer{margin-top:36px;color:var(--muted);font-size:13.5px;border-top:1px solid var(--line);padding-top:18px}
-  footer a{color:var(--text)}
+@import url("https://fonts.googleapis.com/css2?family=Sora:wght@100..800&display=swap");
+:root{
+  --bg:#0c0a08;--bg2:#120e0a;--panel:#171210;--panel2:#1d1712;
+  --line:#2e241b;--line2:#423325;
+  --text:#f8f1e7;--muted:#cbb9a2;--faint:#a8927a;
+  --amber:#ffb020;--ember:#ff6a00;--flame:#ff8a3d;--red:#ff5a4e;--green:#8fd18a;
+  --radius:20px;--max:1180px;
+  --ease:cubic-bezier(.22,1,.36,1);
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;overflow-x:clip}
+body{margin:0;background:var(--bg);color:var(--text);font:400 17px/1.65 "Sora",-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased;overflow-x:clip}
+::selection{background:var(--amber);color:#1a1000}
+a{color:var(--amber)}
+:focus-visible{outline:3px solid var(--amber);outline-offset:3px;border-radius:6px}
+.skip{position:absolute;left:16px;top:-60px;z-index:200;background:var(--amber);color:#1a1000;font-weight:700;padding:10px 16px;border-radius:10px;text-decoration:none;transition:top .2s var(--ease)}
+.skip:focus{top:12px}
+.wrap{max-width:var(--max);margin:0 auto;padding:0 24px}
+.num{font-variant-numeric:tabular-nums}
+
+/* ---------- nav ---------- */
+.nav{position:sticky;top:0;z-index:100;background:rgba(12,10,8,.78);backdrop-filter:blur(14px) saturate(1.3);-webkit-backdrop-filter:blur(14px) saturate(1.3);border-bottom:1px solid rgba(66,51,37,.55)}
+.nav-in{max-width:var(--max);margin:0 auto;padding:0 24px;height:66px;display:flex;align-items:center;gap:28px}
+.logo{display:flex;align-items:center;gap:11px;text-decoration:none;color:var(--text);font-weight:800;letter-spacing:.16em;font-size:15px;min-height:44px}
+.logo svg{display:block}
+.logo small{display:block;font-size:9.5px;letter-spacing:.24em;color:var(--faint);font-weight:600}
+.nav-links{display:flex;gap:4px;margin-left:auto}
+.nav-links a{color:var(--muted);text-decoration:none;font-size:14.5px;font-weight:600;padding:10px 13px;border-radius:10px;min-height:44px;display:inline-flex;align-items:center;transition:color .18s,background .18s}
+.nav-links a:hover{color:var(--text);background:rgba(255,176,32,.08)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:9px;min-height:48px;padding:12px 22px;border-radius:13px;border:1px solid transparent;font:700 15px/1 "Sora",sans-serif;text-decoration:none;cursor:pointer;transition:transform .16s var(--ease),background .18s,border-color .18s,color .18s;white-space:nowrap}
+.btn:active{transform:scale(.97)}
+.btn-fire{background:linear-gradient(135deg,var(--amber),var(--ember));color:#1c0f00;box-shadow:0 8px 28px rgba(255,106,0,.28)}
+.btn-fire:hover{box-shadow:0 10px 34px rgba(255,106,0,.42)}
+.btn-ghost{background:rgba(255,176,32,.05);border-color:var(--line2);color:var(--text)}
+.btn-ghost:hover{border-color:var(--amber);color:var(--amber)}
+.btn-sm{min-height:44px;padding:10px 17px;font-size:14px}
+
+/* ---------- hero ---------- */
+.hero{position:relative;padding:104px 0 88px;overflow:hidden;background:
+  radial-gradient(900px 520px at 82% -10%,rgba(255,106,0,.20),transparent 62%),
+  radial-gradient(700px 460px at 8% 108%,rgba(255,176,32,.10),transparent 60%),
+  linear-gradient(180deg,var(--bg2),var(--bg))}
+#embers{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.hero .wrap{position:relative;z-index:2}
+.eyebrow{display:inline-flex;align-items:center;gap:10px;font-size:12.5px;font-weight:700;letter-spacing:.22em;text-transform:uppercase;color:var(--amber);border:1px solid var(--line2);background:rgba(23,18,16,.72);padding:8px 15px;border-radius:999px}
+.eyebrow .dot{width:8px;height:8px;border-radius:50%;background:var(--ember);box-shadow:0 0 12px var(--ember);animation:pulse 2.2s ease-in-out infinite}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}
+h1{font-size:clamp(46px,8.4vw,104px);line-height:.99;letter-spacing:-.025em;font-weight:800;margin:30px 0 26px;max-width:11.5ch}
+h1 .fire{background:linear-gradient(92deg,var(--amber) 10%,var(--ember) 90%);-webkit-background-clip:text;background-clip:text;color:transparent}
+.lede{font-size:clamp(18px,2.3vw,22px);line-height:1.6;color:var(--muted);max-width:640px;margin:0 0 38px}
+.lede strong{color:var(--text)}
+.hero-cta{display:flex;flex-wrap:wrap;gap:14px;align-items:center}
+.hero-note{color:var(--faint);font-size:14px;margin:18px 0 0}
+.hero-stats{display:grid;grid-template-columns:repeat(4,1fr);gap:0;margin-top:72px;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+.hstat{padding:26px 22px 24px;border-left:1px solid var(--line)}
+.hstat:first-child{border-left:0;padding-left:2px}
+.hstat .v{font-size:clamp(30px,4vw,44px);font-weight:800;letter-spacing:-.02em;line-height:1}
+.hstat .v em{font-style:normal;color:var(--amber)}
+.hstat .k{color:var(--faint);font-size:13px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;margin-top:9px}
+
+/* ---------- marquee ---------- */
+.marquee{border-bottom:1px solid var(--line);background:var(--bg2);overflow:hidden;padding:20px 0;-webkit-mask-image:linear-gradient(90deg,transparent,#000 8%,#000 92%,transparent);mask-image:linear-gradient(90deg,transparent,#000 8%,#000 92%,transparent)}
+.mq-track{display:flex;gap:0;width:max-content;animation:mq 34s linear infinite}
+.marquee:hover .mq-track{animation-play-state:paused}
+.mq-track span{display:inline-flex;align-items:center;gap:26px;padding-right:26px;font-size:14px;font-weight:700;letter-spacing:.2em;text-transform:uppercase;color:var(--faint);white-space:nowrap}
+.mq-track i{width:7px;height:7px;border-radius:50%;background:var(--ember);flex:none}
+@keyframes mq{to{transform:translateX(-50%)}}
+
+/* ---------- sections ---------- */
+section{padding:104px 0}
+.sec-head{max-width:760px;margin-bottom:56px}
+.sec-tag{font-size:12.5px;font-weight:700;letter-spacing:.24em;text-transform:uppercase;color:var(--amber);margin:0 0 16px}
+h2{font-size:clamp(34px,5.2vw,58px);line-height:1.05;letter-spacing:-.02em;font-weight:800;margin:0 0 18px}
+.sec-sub{color:var(--muted);font-size:18px;margin:0;max-width:640px}
+.reveal{opacity:0;transform:translateY(26px);transition:opacity .7s var(--ease),transform .7s var(--ease);transition-delay:var(--d,0ms)}
+.reveal.in{opacity:1;transform:none}
+
+/* value cards */
+.cards{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}
+.card{position:relative;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:32px 30px;overflow:hidden;transition:border-color .25s,transform .25s var(--ease)}
+.card::before{content:"";position:absolute;inset:0;background:radial-gradient(340px circle at var(--mx,50%) var(--my,50%),rgba(255,150,40,.13),transparent 65%);opacity:0;transition:opacity .3s;pointer-events:none}
+.card:hover{border-color:var(--line2);transform:translateY(-3px)}
+.card:hover::before{opacity:1}
+.card .ic{width:48px;height:48px;border-radius:14px;background:rgba(255,150,40,.12);border:1px solid rgba(255,150,40,.3);display:grid;place-items:center;margin-bottom:22px}
+.card h3{font-size:20px;line-height:1.3;margin:0 0 10px;letter-spacing:-.01em}
+.card p{color:var(--muted);font-size:15.5px;margin:0}
+
+/* process */
+.process{background:var(--bg2);border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+.steps{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;counter-reset:step}
+.step{position:relative;padding:36px 30px;border:1px solid var(--line);border-radius:var(--radius);background:var(--bg)}
+.step .n{font-size:64px;font-weight:800;line-height:1;color:transparent;-webkit-text-stroke:1.5px var(--ember);letter-spacing:-.02em}
+.step h3{font-size:21px;margin:22px 0 10px}
+.step p{color:var(--muted);font-size:15.5px;margin:0}
+.step code{color:var(--amber);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:14px}
+
+/* ---------- calculator ---------- */
+.calc-shell{background:var(--panel);border:1px solid var(--line);border-radius:26px;padding:clamp(24px,4vw,44px);position:relative;overflow:hidden}
+.calc-shell::before{content:"";position:absolute;inset:0;background:radial-gradient(560px circle at var(--mx,85%) var(--my,0%),rgba(255,150,40,.10),transparent 65%);pointer-events:none}
+.calc-grid{display:grid;grid-template-columns:1.05fr .95fr;gap:clamp(28px,4vw,52px);position:relative}
+.presets{display:flex;flex-wrap:wrap;gap:9px;margin:0 0 30px;padding:0;border:0}
+.presets legend{font-size:13px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:var(--faint);margin-bottom:12px}
+.preset{min-height:46px;padding:10px 18px;border-radius:999px;border:1px solid var(--line2);background:transparent;color:var(--muted);font:700 14.5px "Sora",sans-serif;cursor:pointer;transition:all .18s var(--ease)}
+.preset:active{transform:scale(.97)}
+.preset:hover{color:var(--text);border-color:var(--amber)}
+.preset[aria-pressed="true"]{background:linear-gradient(135deg,var(--amber),var(--ember));color:#1c0f00;border-color:transparent}
+.ctl{margin-bottom:24px}
+.ctl-head{display:flex;justify-content:space-between;align-items:baseline;gap:14px;margin-bottom:9px}
+.ctl label{font-size:14.5px;font-weight:600;color:var(--muted)}
+.ctl .val{display:flex;align-items:center;gap:5px;color:var(--faint);font-size:14px}
+.ctl input[type=number]{width:104px;background:var(--bg);border:1px solid var(--line2);border-radius:10px;color:var(--text);padding:8px 11px;font:700 15px "Sora",sans-serif;text-align:right;font-variant-numeric:tabular-nums;min-height:42px}
+.ctl input[type=number]:focus{outline:2px solid var(--amber);outline-offset:1px}
+input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:44px;background:transparent;cursor:pointer;margin:0}
+input[type=range]::-webkit-slider-runnable-track{height:6px;border-radius:99px;background:linear-gradient(90deg,var(--ember),var(--amber) var(--p,50%),#332619 var(--p,50%))}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:26px;height:26px;border-radius:50%;background:var(--amber);border:3px solid #1c0f00;box-shadow:0 2px 12px rgba(255,140,0,.5);margin-top:-10px;transition:transform .15s var(--ease)}
+input[type=range]::-webkit-slider-thumb:hover{transform:scale(1.15)}
+input[type=range]::-moz-range-track{height:6px;border-radius:99px;background:#332619}
+input[type=range]::-moz-range-progress{height:6px;border-radius:99px;background:linear-gradient(90deg,var(--ember),var(--amber))}
+input[type=range]::-moz-range-thumb{width:20px;height:20px;border-radius:50%;background:var(--amber);border:3px solid #1c0f00;box-shadow:0 2px 12px rgba(255,140,0,.5)}
+.hint{color:var(--faint);font-size:13.5px;margin:4px 0 0}
+.out-label{font-size:13px;font-weight:700;letter-spacing:.16em;text-transform:uppercase;color:var(--faint);margin:0}
+.big{font-size:clamp(56px,7vw,84px);font-weight:800;letter-spacing:-.03em;line-height:1.02;margin:8px 0 2px}
+.big small{font-size:19px;color:var(--faint);font-weight:600;letter-spacing:0}
+.meter-wrap{margin:26px 0 8px}
+.meter-head{display:flex;justify-content:space-between;font-size:13.5px;color:var(--muted);margin-bottom:9px}
+.meter{height:14px;border-radius:99px;background:#2a1f14;overflow:hidden;border:1px solid var(--line)}
+.meter-fill{height:100%;width:0;border-radius:99px;background:linear-gradient(90deg,var(--ember),var(--amber));transition:width .55s var(--ease),background .3s}
+.meter-fill.over{background:linear-gradient(90deg,#c62f24,var(--red))}
+.meter-fill.safe{background:linear-gradient(90deg,#5d9c52,var(--green))}
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:26px}
+.stat{border:1px solid var(--line);border-radius:16px;padding:18px 20px;background:rgba(12,10,8,.45)}
+.stat .k{font-size:12px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:var(--faint)}
+.stat .v{font-size:27px;font-weight:800;margin-top:5px;letter-spacing:-.01em}
+.verdict{margin-top:20px;border-radius:16px;padding:18px 20px;font-weight:650;font-size:16px;line-height:1.55;border:1px solid}
+.verdict.ok{background:rgba(143,209,138,.10);border-color:rgba(143,209,138,.4);color:#b9e6b3}
+.verdict.warn{background:rgba(255,176,32,.10);border-color:rgba(255,176,32,.45);color:#ffd27a}
+.verdict.bad{background:rgba(255,90,78,.12);border-color:rgba(255,90,78,.5);color:#ffb3ab}
+.chart{margin-top:34px}
+.chart-head{display:flex;justify-content:space-between;align-items:baseline;gap:14px;flex-wrap:wrap}
+.chart-head h3{font-size:16px;margin:0}
+.chart-head span{color:var(--faint);font-size:13.5px}
+.bars{display:flex;align-items:flex-end;gap:3px;height:132px;margin-top:16px;border-bottom:1px solid var(--line2);padding-bottom:0}
+.bar{flex:1;min-width:0;border-radius:4px 4px 0 0;background:linear-gradient(180deg,var(--amber),rgba(255,106,0,.45));transform-origin:bottom;transition:height .5s var(--ease)}
+.bar:last-child{background:linear-gradient(180deg,#ffd27a,var(--ember));box-shadow:0 0 18px rgba(255,140,0,.45)}
+.chart-axis{display:flex;justify-content:space-between;color:var(--faint);font-size:12.5px;margin-top:9px}
+.config{margin-top:44px;border-top:1px solid var(--line);padding-top:36px;position:relative}
+.config h3{font-size:22px;margin:0 0 8px}
+.config p{color:var(--muted);margin:0 0 20px;max-width:640px}
+pre{background:#0a0806;border:1px solid var(--line);border-radius:16px;padding:24px;overflow:auto;font:400 14px/1.7 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:#f3d9ae;margin:0}
+.config-actions{display:flex;flex-wrap:wrap;gap:12px;margin-top:20px;align-items:center}
+.status{color:var(--green);font-weight:650;font-size:14.5px;min-height:22px}
+
+/* proof */
+.proof-grid{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+.compare{border:1px solid var(--line);border-radius:var(--radius);overflow:hidden}
+.compare h3{margin:0;padding:24px 28px;font-size:19px;border-bottom:1px solid var(--line)}
+.compare.hope h3{color:var(--faint)}
+.compare.kancil{border-color:rgba(255,150,40,.45)}
+.compare.kancil h3{color:var(--amber)}
+.compare ul{list-style:none;margin:0;padding:10px 28px 24px}
+.compare li{padding:13px 0 13px 34px;position:relative;color:var(--muted);border-bottom:1px solid rgba(46,36,27,.6);font-size:15.5px}
+.compare li:last-child{border-bottom:0}
+.compare li::before{position:absolute;left:2px;top:12px;font-weight:800}
+.compare.hope li::before{content:"✕";color:var(--red)}
+.compare.kancil li::before{content:"✓";color:var(--green)}
+.compare li strong{color:var(--text)}
+.proof-note{margin-top:26px;color:var(--muted);font-size:16px;max-width:760px}
+.proof-note strong{color:var(--text)}
+
+/* get started */
+.start{background:var(--bg2);border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+.code-line{background:#0a0806;border:1px solid var(--line);border-radius:12px;padding:15px 18px;font:400 13.5px/1.6 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:#f3d9ae;overflow:auto;white-space:nowrap;margin-top:18px}
+
+/* faq */
+.faq{max-width:820px}
+details{border:1px solid var(--line);border-radius:16px;background:var(--panel);margin-bottom:12px;overflow:hidden;transition:border-color .2s}
+details[open]{border-color:var(--line2)}
+summary{cursor:pointer;list-style:none;padding:22px 26px;font-weight:700;font-size:17px;display:flex;justify-content:space-between;align-items:center;gap:18px;min-height:56px}
+summary::-webkit-details-marker{display:none}
+summary::after{content:"+";font-size:26px;font-weight:400;color:var(--amber);transition:transform .25s var(--ease);flex:none;line-height:1}
+details[open] summary::after{transform:rotate(45deg)}
+details .a{padding:0 26px 24px;color:var(--muted);font-size:15.5px}
+details .a p{margin:0}
+
+/* cta + footer */
+.cta{position:relative;text-align:center;padding:120px 0;overflow:hidden;background:radial-gradient(760px 420px at 50% 115%,rgba(255,106,0,.26),transparent 65%)}
+.cta h2{font-size:clamp(40px,6.6vw,76px);max-width:14ch;margin:0 auto 20px}
+.cta p{color:var(--muted);font-size:18px;max-width:560px;margin:0 auto 38px}
+.cta-row{display:flex;gap:14px;justify-content:center;flex-wrap:wrap}
+footer{border-top:1px solid var(--line);padding:44px 0 52px;color:var(--faint);font-size:14.5px}
+.foot{display:flex;flex-wrap:wrap;gap:18px 36px;justify-content:space-between;align-items:center}
+.foot a{color:var(--muted);text-decoration:none;font-weight:600;padding:8px 2px;display:inline-block}
+.foot a:hover{color:var(--amber)}
+.foot-links{display:flex;gap:8px 26px;flex-wrap:wrap}
+
+@media(max-width:960px){
+  .cards{grid-template-columns:1fr 1fr}
+  .steps{grid-template-columns:1fr}
+  .calc-grid{grid-template-columns:1fr}
+  .proof-grid{grid-template-columns:1fr}
+  .hero-stats{grid-template-columns:1fr 1fr}
+  .hstat{border-top:1px solid var(--line)}
+  .hstat:nth-child(-n+2){border-top:0}
+  .hstat:nth-child(odd){border-left:0;padding-left:2px}
+}
+@media(max-width:680px){
+  section{padding:72px 0}
+  .hero{padding:64px 0 60px}
+  .nav-links{display:none}.nav-in{justify-content:space-between}.logo{white-space:nowrap}
+  .nav-in{gap:14px;padding:0 18px}
+  .wrap{padding:0 18px}
+  .cards{grid-template-columns:1fr}
+  .stats{grid-template-columns:1fr 1fr}
+  .stat .v{font-size:22px}
+  .hero-cta .btn{flex:1 1 auto}
+  .ctl input[type=number]{width:92px}
+  summary{padding:19px 20px;font-size:16px}
+  details .a{padding:0 20px 20px}
+}
+@media(prefers-reduced-motion:reduce){
+  html{scroll-behavior:auto}
+  *,*::before,*::after{animation-duration:.001s!important;animation-iteration-count:1!important;transition-duration:.001s!important}
+  .reveal{opacity:1;transform:none}
+  .mq-track{animation:none;flex-wrap:wrap;width:auto}
+  #embers{display:none}
+}
+.step,.card,.calc-grid>div,.kancil-band>div,.compare,.form-card{min-width:0}.code-line{max-width:100%}
 </style>
 </head>
 <body>
-<div class="wrap">
-  <header>
-    <div class="brand">BLACKTOSHI · FREE TOOL · NO SIGNUP</div>
-    <h1>Your agents are <span class="red">burning money.</span><br>Do the math before they do.</h1>
-    <p class="sub">Plug in your model prices and call volume. Get the real daily burn, how fast you hit your cap, and a ready-to-paste hard-cap config. Everything runs in your browser — nothing is sent anywhere.</p>
-  </header>
+<a class="skip" href="#main">Skip to content</a>
 
-  <div class="grid">
-    <section class="panel">
-      <h2>Your setup</h2>
-      <label for="preset">Price tier preset ($ per 1M tokens)</label>
-      <select id="preset">
-        <option value="0.15,0.60">Cheap — $0.15 in / $0.60 out</option>
-        <option value="1.25,10" selected>Mid — $1.25 in / $10 out</option>
-        <option value="5,25">Frontier — $5 in / $25 out</option>
-        <option value="custom">Custom prices</option>
-      </select>
-      <div class="row">
-        <div><label for="pin">Input $ / 1M</label><input id="pin" type="number" min="0" step="0.01" value="1.25"></div>
-        <div><label for="pout">Output $ / 1M</label><input id="pout" type="number" min="0" step="0.01" value="10"></div>
-      </div>
-      <p style="color:var(--muted);font-size:13.5px;margin:14px 0 0">A <strong style="color:var(--text)">token</strong> is roughly ¾ of a word. Input = what you send the model (prompt + context), output = what it replies. One agent call with a fat context easily sends 4,000 input tokens. Don't know yours? Keep the defaults — they're typical — then check your provider bill.</p>
-      <div class="row">
-        <div><label for="tin">Input tokens / call</label><input id="tin" type="number" min="0" step="100" value="4000"></div>
-        <div><label for="tout">Output tokens / call</label><input id="tout" type="number" min="0" step="100" value="800"></div>
-      </div>
-      <div class="row">
-        <div><label for="agents">Agents running</label><input id="agents" type="number" min="1" step="1" value="3"></div>
-        <div><label for="calls">Calls / agent / day</label><input id="calls" type="number" min="0" step="1" value="50"></div>
-      </div>
-      <label for="cap">Your hard cap ($ / day) — the line they may not cross</label>
-      <input id="cap" type="number" min="0" step="0.5" value="5">
-    </section>
+<header class="nav">
+  <div class="nav-in">
+    <a class="logo" href="./">
+      <svg width="34" height="34" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#171210" stroke="#423325"/><path d="M18 14v36M18 32l16-18M24 30l18 20" stroke="#ffb020" stroke-width="7" stroke-linecap="round" fill="none"/></svg>
+      <span>KANCIL<small>BY BLACKTOSHI</small></span>
+    </a>
+    <nav class="nav-links" aria-label="Main">
+      <a href="#guarantees">Guarantees</a>
+      <a href="#calculator" class="keep">Calculator</a>
+      <a href="#start">Get started</a>
+      <a href="#faq">FAQ</a>
+      <a href="ultra/" class="keep">Free OSS credits</a>
+    </nav>
+    <a class="btn btn-fire btn-sm" href="https://github.com/jacksonsaifudin/kancil" target="_blank" rel="noopener">★ Star on GitHub</a>
+  </div>
+</header>
 
-    <section class="panel">
-      <h2>The damage</h2>
-      <div class="big"><span id="perDay">$0</span> <small>/ day</small></div>
-      <div class="stats">
-        <div class="stat"><div class="k">Per call</div><div class="v" id="perCall">–</div></div>
-        <div class="stat"><div class="k">Per month (30d)</div><div class="v" id="perMonth">–</div></div>
-        <div class="stat"><div class="k">Calls until cap</div><div class="v" id="untilCap">–</div></div>
-        <div class="stat"><div class="k">Cap used by plan</div><div class="v" id="capPct">–</div></div>
+<main id="main">
+  <!-- HERO -->
+  <div class="hero">
+    <canvas id="embers" aria-hidden="true"></canvas>
+    <div class="wrap">
+      <p class="eyebrow"><span class="dot" aria-hidden="true"></span> Single-binary Rust runtime · Apache-2.0</p>
+      <h1>Your agents burn money. <span class="fire">Kancil holds the match.</span></h1>
+      <p class="lede">One small binary runs your whole agent team on a cheap VPS — and <strong>reserves the worst-case cost before every provider call</strong>. If a call does not fit your cap, it never happens. No dashboard to watch. No surprise bill. No bullshit.</p>
+      <div class="hero-cta">
+        <a class="btn btn-fire" href="#calculator">Do the math on your burn</a>
+        <a class="btn btn-ghost" href="https://github.com/jacksonsaifudin/kancil" target="_blank" rel="noopener">Read the code on GitHub</a>
       </div>
-      <div class="verdict ok" id="verdict">–</div>
-    </section>
-
-    <section class="panel full">
-      <h2>Stop the burn — what Kancil is</h2>
-      <p style="color:var(--muted);margin:0 0 14px"><a href="https://github.com/jacksonsaifudin/kancil" style="color:var(--text)">Kancil</a> is a single-binary Rust runtime for agent teams on a cheap VPS. Before every provider call it reserves the worst-case cost against your caps; if it doesn't fit, the call never happens. A crash can't double-spend, and an uncertain charge is held for you to resolve — never auto-retried. The config below is the cap from this calculator, ready to paste.</p>
-      <h2>Hard-cap config — paste into kancil.toml</h2>
-      <pre id="toml"></pre>
-      <p style="margin:16px 0 0"><button id="copy" type="button">Copy config</button>
-      <span id="copied" style="color:var(--muted);margin-left:10px"></span></p>
-      <p style="color:var(--muted);margin:14px 0 0">That's the whole point: enforce the cap in code, not in hope.</p>
-    </section>
-
-    <section class="panel full cta">
-      <p><strong>More tools like this, no bullshit.</strong><br>Follow <strong>@blackgok1ta</strong> — shipped code, hard numbers, zero hype threads.</p>
-      <a class="btn" href="https://x.com/blackgok1ta">Follow @blackgok1ta</a>
-    </section>
+      <p class="hero-note">Free and open source. No signup on this page. The calculator runs entirely in your browser.</p>
+      <div class="hero-stats" aria-label="Kancil at a glance">
+        <div class="hstat"><div class="v num"><span data-count="3.9" data-decimals="1">0</span><em> MB</em></div><div class="k">One binary, total</div></div>
+        <div class="hstat"><div class="v num"><span data-count="204">0</span></div><div class="k">Tests, all passing</div></div>
+        <div class="hstat"><div class="v num"><span data-count="1">0</span></div><div class="k">Cheap VPS is enough</div></div>
+        <div class="hstat"><div class="v num">0<em> retries</em></div><div class="k">On an uncertain charge</div></div>
+      </div>
+    </div>
   </div>
 
-  <footer>
-    Built by blacktoshi · <a href="https://github.com/jacksonsaifudin/kancil">Kancil on GitHub</a> · Prices are estimates you enter — check your provider's current pricing. This page stores nothing.
-  </footer>
-</div>
+  <!-- TRUST STRIP -->
+  <div class="marquee" role="img" aria-label="Built with Rust, SQLite, Apache-2.0 licensed, single binary, hard money caps">
+    <div class="mq-track" aria-hidden="true">
+      <span>Rust <i></i></span><span>SQLite <i></i></span><span>Apache-2.0 <i></i></span><span>Single binary <i></i></span><span>Hard money caps <i></i></span><span>No double-spend <i></i></span><span>Cheap VPS ready <i></i></span><span>Open source <i></i></span>
+      <span>Rust <i></i></span><span>SQLite <i></i></span><span>Apache-2.0 <i></i></span><span>Single binary <i></i></span><span>Hard money caps <i></i></span><span>No double-spend <i></i></span><span>Cheap VPS ready <i></i></span><span>Open source <i></i></span>
+    </div>
+  </div>
+
+  <!-- VALUE / GUARANTEES -->
+  <section id="guarantees">
+    <div class="wrap">
+      <div class="sec-head reveal">
+        <p class="sec-tag">Guarantees, enforced in code</p>
+        <h2>Six promises. All of them mechanical.</h2>
+        <p class="sec-sub">Not settings you hope the agent respects. Rules the runtime enforces before money moves — even when the agent, the network, or the machine misbehaves.</p>
+      </div>
+      <div class="cards">
+        <article class="card reveal" style="--d:0ms">
+          <div class="ic"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffb020" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 3v18M7 7.5c0-1.7 2.2-3 5-3s5 1.3 5 3-2 2.6-5 3.2-5 1.5-5 3.3 2.2 3 5 3 5-1.3 5-3"/></svg></div>
+          <h3>Reserve before the call</h3>
+          <p>The worst-case cost is booked against your per-task, per-agent, and per-day caps first. Does not fit? The call never leaves the machine.</p>
+        </article>
+        <article class="card reveal" style="--d:70ms">
+          <div class="ic"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffb020" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 3v6c0 4.5-3.4 7.6-8 9-4.6-1.4-8-4.5-8-9V6z"/><path d="M9 12l2 2 4-4"/></svg></div>
+          <h3>A crash cannot double-spend</h3>
+          <p>Kill it mid-call, restart it, replay it. A reservation settles exactly once. The ledger remembers what your process forgot.</p>
+        </article>
+        <article class="card reveal" style="--d:140ms">
+          <div class="ic"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffb020" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16.5v.5"/></svg></div>
+          <h3>Unknown means held, never retried</h3>
+          <p>If nobody knows whether you were charged, Kancil holds the money and asks you. It never auto-retries and hopes. Hope is how bills double.</p>
+        </article>
+        <article class="card reveal" style="--d:0ms">
+          <div class="ic"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffb020" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="10" width="16" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 15v2"/></svg></div>
+          <h3>Approval bound to the exact action</h3>
+          <p>Your yes is single-use, tied to one precise action, and expires on a timer. Approve deleting one file — the agent cannot spend that yes elsewhere.</p>
+        </article>
+        <article class="card reveal" style="--d:70ms">
+          <div class="ic"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffb020" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></div>
+          <h3>Files stay in the jail</h3>
+          <p>Agents work inside the workspace you give them. Paths that try to wander out are refused, not logged-and-allowed.</p>
+        </article>
+        <article class="card reveal" style="--d:140ms">
+          <div class="ic"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffb020" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h9l4 4v14H6z"/><path d="M9 12h6M9 16h6M9 8h3"/></svg></div>
+          <h3>Audit trail you can verify</h3>
+          <p>Every money movement lands in a hash-chained, HMAC-signed audit log, with secrets redacted. Tamper with history and the chain breaks loudly.</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <!-- PROCESS -->
+  <section class="process" aria-labelledby="process-h">
+    <div class="wrap">
+      <div class="sec-head reveal">
+        <p class="sec-tag">How every call goes</p>
+        <h2 id="process-h">Reserve. Call. Settle.<br>That is the whole trick.</h2>
+        <p class="sec-sub">Most tools count your money after it is gone. Kancil counts it before it can leave. Three steps, every single call, no exceptions for being in a hurry.</p>
+      </div>
+      <div class="steps">
+        <article class="step reveal" style="--d:0ms">
+          <div class="n" aria-hidden="true">01</div>
+          <h3>Reserve the worst case</h3>
+          <p>Before anything is sent, Kancil prices the call at its maximum possible cost and books it against your caps: <code>per task</code>, <code>per agent</code>, <code>per day</code>. Over the line, the call is refused on the spot.</p>
+        </article>
+        <article class="step reveal" style="--d:90ms">
+          <div class="n" aria-hidden="true">02</div>
+          <h3>Make the call, once</h3>
+          <p>The request goes out with its reservation attached. A crash, a timeout, or a dead network cannot quietly turn one charge into two.</p>
+        </article>
+        <article class="step reveal" style="--d:180ms">
+          <div class="n" aria-hidden="true">03</div>
+          <h3>Settle the truth</h3>
+          <p>The real cost replaces the reservation and the difference goes back to your budget. If the outcome is unknown, the hold stays until you decide. Never an automatic retry.</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <!-- CALCULATOR -->
+  <section id="calculator" aria-labelledby="calc-h">
+    <div class="wrap">
+      <div class="sec-head reveal">
+        <p class="sec-tag">Free tool · No signup · Runs in your browser</p>
+        <h2 id="calc-h">Do the math before they do.</h2>
+        <p class="sec-sub">Drag the sliders. See the real daily burn, how fast you hit your cap, and the exact hard-cap config to stop it. Nothing you type leaves this page.</p>
+      </div>
+
+      <div class="calc-shell reveal" id="calcShell">
+        <div class="calc-grid">
+          <div>
+            <fieldset class="presets">
+              <legend>Price tier preset ($ per 1M tokens)</legend>
+              <button type="button" class="preset" data-preset="cheap" data-pin="0.15" data-pout="0.60" aria-pressed="false">Cheap · 0.15 / 0.60</button>
+              <button type="button" class="preset" data-preset="mid" data-pin="1.25" data-pout="10" aria-pressed="true">Mid · 1.25 / 10</button>
+              <button type="button" class="preset" data-preset="frontier" data-pin="5" data-pout="25" aria-pressed="false">Frontier · 5 / 25</button>
+              <button type="button" class="preset" data-preset="custom" aria-pressed="false">Custom</button>
+            </fieldset>
+
+            <div class="ctl">
+              <div class="ctl-head"><label for="pinRange">Input price ($ / 1M tokens)</label><span class="val">$<input type="number" id="pin" min="0" step="0.01" value="1.25" aria-label="Input price in dollars per million tokens"></span></div>
+              <input type="range" id="pinRange" min="0" max="10" step="0.01" value="1.25">
+            </div>
+            <div class="ctl">
+              <div class="ctl-head"><label for="poutRange">Output price ($ / 1M tokens)</label><span class="val">$<input type="number" id="pout" min="0" step="0.01" value="10" aria-label="Output price in dollars per million tokens"></span></div>
+              <input type="range" id="poutRange" min="0" max="40" step="0.05" value="10">
+            </div>
+            <div class="ctl">
+              <div class="ctl-head"><label for="tinRange">Input tokens per call</label><span class="val"><input type="number" id="tin" min="0" step="100" value="4000" aria-label="Input tokens per call"></span></div>
+              <input type="range" id="tinRange" min="0" max="20000" step="100" value="4000">
+              <p class="hint">A token is roughly ¾ of a word. One call with a fat context easily sends 4,000 input tokens.</p>
+            </div>
+            <div class="ctl">
+              <div class="ctl-head"><label for="toutRange">Output tokens per call</label><span class="val"><input type="number" id="tout" min="0" step="50" value="800" aria-label="Output tokens per call"></span></div>
+              <input type="range" id="toutRange" min="0" max="6000" step="50" value="800">
+            </div>
+            <div class="ctl">
+              <div class="ctl-head"><label for="agentsRange">Agents running</label><span class="val"><input type="number" id="agents" min="1" step="1" value="3" aria-label="Agents running"></span></div>
+              <input type="range" id="agentsRange" min="1" max="24" step="1" value="3">
+            </div>
+            <div class="ctl">
+              <div class="ctl-head"><label for="callsRange">Calls per agent per day</label><span class="val"><input type="number" id="calls" min="0" step="1" value="50" aria-label="Calls per agent per day"></span></div>
+              <input type="range" id="callsRange" min="0" max="500" step="5" value="50">
+            </div>
+            <div class="ctl">
+              <div class="ctl-head"><label for="capRange">Your hard cap ($ / day)</label><span class="val">$<input type="number" id="cap" min="0" step="0.5" value="5" aria-label="Hard cap in dollars per day"></span></div>
+              <input type="range" id="capRange" min="0" max="100" step="0.5" value="5">
+              <p class="hint">The line they may not cross. Set it on purpose, not after the invoice.</p>
+            </div>
+          </div>
+
+          <div>
+            <p class="out-label">The damage</p>
+            <div class="big num"><span id="perDay">$0</span> <small>/ day</small></div>
+            <div class="meter-wrap">
+              <div class="meter-head"><span>Cap used by this plan</span><strong class="num" id="capPct">–</strong></div>
+              <div class="meter" role="meter" id="capMeter" aria-label="Percent of daily cap used by this plan" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+                <div class="meter-fill" id="meterFill"></div>
+              </div>
+            </div>
+            <div class="stats">
+              <div class="stat"><div class="k">Per call</div><div class="v num" id="perCall">–</div></div>
+              <div class="stat"><div class="k">Per month (30d)</div><div class="v num" id="perMonth">–</div></div>
+              <div class="stat"><div class="k">Calls until cap</div><div class="v num" id="untilCap">–</div></div>
+              <div class="stat"><div class="k">Calls per day</div><div class="v num" id="callsDay">–</div></div>
+            </div>
+            <div class="verdict ok" id="verdict" aria-live="polite">–</div>
+
+            <div class="chart">
+              <div class="chart-head"><h3>Cumulative spend, 30 days</h3><span class="num" id="chartNote"></span></div>
+              <div class="bars" id="bars" role="img" aria-label="Bar chart of cumulative spend over 30 days"></div>
+              <div class="chart-axis"><span>Day 1</span><span>Day 15</span><span>Day 30</span></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="config">
+          <h3>Stop the burn — your hard-cap config</h3>
+          <p>This is your calculator result as a ready-to-paste <strong>kancil.toml</strong>. Prices converted to micro-USD per 1k tokens, token ceiling padded 20% over plan. Paste it, run Kancil, and the cap stops being a hope.</p>
+          <pre id="toml" tabindex="0" aria-label="Generated kancil.toml config"></pre>
+          <div class="config-actions">
+            <button type="button" class="btn btn-fire" id="copyBtn">Copy config</button>
+            <button type="button" class="btn btn-ghost" id="downloadBtn">Download kancil.toml</button>
+            <button type="button" class="btn btn-ghost" id="shareBtn">Copy share link</button>
+            <span class="status" id="status" aria-live="polite"></span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- PROOF -->
+  <section aria-labelledby="proof-h" style="padding-top:0">
+    <div class="wrap">
+      <div class="sec-head reveal">
+        <p class="sec-tag">Proof, not promises</p>
+        <h2 id="proof-h">Hope is not a budget control.</h2>
+        <p class="sec-sub">Every other way of watching agent spend tells you what already happened. Kancil decides what is allowed to happen.</p>
+      </div>
+      <div class="proof-grid">
+        <div class="compare hope reveal" style="--d:0ms">
+          <h3>Watching and hoping</h3>
+          <ul>
+            <li><strong>Dashboards</strong> report the fire after the money burned.</li>
+            <li><strong>Provider limits</strong> are monthly and blunt — one bad night eats the month.</li>
+            <li><strong>Retry logic</strong> quietly pays twice for the same call.</li>
+            <li><strong>Prompt instructions</strong> beg the agent to be careful. It will not be.</li>
+          </ul>
+        </div>
+        <div class="compare kancil reveal" style="--d:90ms">
+          <h3>Enforced by Kancil</h3>
+          <ul>
+            <li><strong>Reservation first:</strong> a call that breaks the cap never happens.</li>
+            <li><strong>Caps per task, agent, and day</strong> — tight where the risk actually is.</li>
+            <li><strong>Unknown charges held</strong> for your decision, never auto-retried.</li>
+            <li><strong>Verifiable audit log</strong> for every cent, secrets redacted.</li>
+          </ul>
+        </div>
+      </div>
+      <p class="proof-note reveal">Do not take my word for any of it. The code is public, the test suite is <strong>204 tests</strong>, and the whole runtime is <strong>one ~3.9&nbsp;MB binary</strong> you can read, build, and run on the cheapest VPS you own. Apache-2.0 — use it, fork it, ship it.</p>
+    </div>
+  </section>
+
+  <!-- GET STARTED -->
+  <section class="start" id="start" aria-labelledby="start-h">
+    <div class="wrap">
+      <div class="sec-head reveal">
+        <p class="sec-tag">Get started</p>
+        <h2 id="start-h">Running before your coffee cools.</h2>
+        <p class="sec-sub">Three steps. No account, no sales call, no platform to migrate into.</p>
+      </div>
+      <div class="steps">
+        <article class="step reveal" style="--d:0ms">
+          <div class="n" aria-hidden="true">01</div>
+          <h3>Grab the code</h3>
+          <p>Clone the repo and build the single binary, or take a release build. Rust in, one file out.</p>
+          <div class="code-line" tabindex="0">git clone https://github.com/jacksonsaifudin/kancil</div>
+        </article>
+        <article class="step reveal" style="--d:90ms">
+          <div class="n" aria-hidden="true">02</div>
+          <h3>Paste your caps</h3>
+          <p>Use the calculator above, copy the generated config into <code>kancil.toml</code>, and set your provider key in the environment. Exact commands live in the repo README.</p>
+          <div class="code-line" tabindex="0">max_cost_usd_per_day = 5.00</div>
+        </article>
+        <article class="step reveal" style="--d:180ms">
+          <div class="n" aria-hidden="true">03</div>
+          <h3>Let the team run</h3>
+          <p>Agents work, caps hold, the audit log keeps receipts. When something needs your yes, you approve the exact action — nothing broader.</p>
+          <div class="code-line" tabindex="0">reserve → call → settle</div>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <!-- FAQ -->
+  <section id="faq" aria-labelledby="faq-h">
+    <div class="wrap">
+      <div class="sec-head reveal">
+        <p class="sec-tag">Straight answers</p>
+        <h2 id="faq-h">Questions people actually ask.</h2>
+      </div>
+      <div class="faq">
+        <details class="reveal">
+          <summary>Why not just use my provider's spending limit?</summary>
+          <div class="a"><p>Provider limits are usually monthly and account-wide. One runaway loop at 3 a.m. can spend the whole month before breakfast. Kancil caps per task, per agent, and per day — and it reserves before the call, so the limit is enforced at the moment of risk, not reconciled later.</p></div>
+        </details>
+        <details class="reveal">
+          <summary>What happens when a call's outcome is unknown?</summary>
+          <div class="a"><p>The reservation stays held and Kancil asks you to resolve it. It never auto-retries, because a retry on an already-charged call is exactly how you pay twice. You decide with the facts in front of you.</p></div>
+        </details>
+        <details class="reveal">
+          <summary>Does it really run on a cheap VPS?</summary>
+          <div class="a"><p>Yes. That is the design point: one ~3.9 MB Rust binary with SQLite storage. No cluster, no container fleet, no managed platform bill eating the money you were trying to protect.</p></div>
+        </details>
+        <details class="reveal">
+          <summary>What does an approval actually approve?</summary>
+          <div class="a"><p>One exact action, once, within a short expiry window. Approving a specific file change or command does not hand the agent a general pass. If the action changes, it needs a fresh yes from you.</p></div>
+        </details>
+        <details class="reveal">
+          <summary>Is the calculator sending my numbers anywhere?</summary>
+          <div class="a"><p>No. It runs entirely in your browser, stores nothing, and the share link only encodes the numbers in the URL you choose to copy. Prices are estimates you enter — check your provider's current pricing before you set real caps.</p></div>
+        </details>
+        <details class="reveal">
+          <summary>What does it cost?</summary>
+          <div class="a"><p>Nothing. Kancil is open source under Apache-2.0. If it saves you from one bad bill, star the repo and tell another builder — that visibility is what keeps a small project alive.</p></div>
+        </details>
+      </div>
+    </div>
+  </section>
+
+  <!-- CTA -->
+  <div class="cta">
+    <div class="wrap reveal">
+      <p class="sec-tag">No bullshit, just shipped code</p>
+      <h2>Put a hard floor under your agent bill.</h2>
+      <p>Star Kancil, follow the builds, and run your team with caps that hold at 3 a.m. — not just in the demo.</p>
+      <div class="cta-row">
+        <a class="btn btn-fire" href="https://github.com/jacksonsaifudin/kancil" target="_blank" rel="noopener">★ Star Kancil on GitHub</a>
+        <a class="btn btn-ghost" href="https://x.com/blackgok1ta" target="_blank" rel="noopener">Follow @blackgok1ta</a>
+        <a class="btn btn-ghost" href="ultra/">Free OSS credits →</a>
+      </div>
+    </div>
+  </div>
+</main>
+
+<footer>
+  <div class="wrap foot">
+    <div>Built by <strong style="color:var(--muted)">blacktoshi</strong> · Rust dev. Building tools that don't burn your money.</div>
+    <nav class="foot-links" aria-label="Footer">
+      <a href="https://github.com/jacksonsaifudin/kancil" target="_blank" rel="noopener">GitHub</a>
+      <a href="https://x.com/blackgok1ta" target="_blank" rel="noopener">X @blackgok1ta</a>
+      <a href="ultra/">Free OSS credits</a>
+      <a href="#calculator">Calculator</a>
+    </nav>
+  </div>
+</footer>
 
 <script>
-const $ = id => document.getElementById(id);
-const money = v => v >= 100 ? '$' + v.toFixed(0) : v >= 1 ? '$' + v.toFixed(2) : '$' + v.toFixed(4);
-function num(id){ const v = parseFloat($(id).value); return isFinite(v) && v > 0 ? v : 0; }
+(function(){
+"use strict";
+var reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+var $ = function(id){ return document.getElementById(id); };
+
+/* ---------- reveal on scroll ---------- */
+var revealEls = document.querySelectorAll(".reveal");
+if (reduced || !("IntersectionObserver" in window)) {
+  revealEls.forEach(function(el){ el.classList.add("in"); });
+} else {
+  var io = new IntersectionObserver(function(entries){
+    entries.forEach(function(e){
+      if (e.isIntersecting) { e.target.classList.add("in"); io.unobserve(e.target); }
+    });
+  }, { threshold: 0.12, rootMargin: "0px 0px -6% 0px" });
+  revealEls.forEach(function(el){ io.observe(el); });
+}
+
+/* ---------- spotlight hover ---------- */
+var spotQueued = false, spotEvent = null;
+document.addEventListener("pointermove", function(e){
+  spotEvent = e;
+  if (spotQueued) return;
+  spotQueued = true;
+  requestAnimationFrame(function(){
+    spotQueued = false;
+    var t = spotEvent.target.closest ? spotEvent.target.closest(".card,.calc-shell") : null;
+    if (!t) return;
+    var r = t.getBoundingClientRect();
+    t.style.setProperty("--mx", ((spotEvent.clientX - r.left) / r.width * 100) + "%");
+    t.style.setProperty("--my", ((spotEvent.clientY - r.top) / r.height * 100) + "%");
+  });
+}, { passive: true });
+
+/* ---------- hero counters ---------- */
+function animateCount(el){
+  var target = parseFloat(el.getAttribute("data-count"));
+  var dec = parseInt(el.getAttribute("data-decimals") || "0", 10);
+  if (reduced) { el.textContent = target.toFixed(dec); return; }
+  var start = null, dur = 1300;
+  function frame(ts){
+    if (!start) start = ts;
+    var p = Math.min(1, (ts - start) / dur);
+    var eased = 1 - Math.pow(1 - p, 4);
+    el.textContent = (target * eased).toFixed(dec);
+    if (p < 1) requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+}
+var counters = document.querySelectorAll("[data-count]");
+if ("IntersectionObserver" in window && !reduced) {
+  var cio = new IntersectionObserver(function(entries){
+    entries.forEach(function(e){
+      if (e.isIntersecting) { animateCount(e.target); cio.unobserve(e.target); }
+    });
+  }, { threshold: 0.4 });
+  counters.forEach(function(el){ cio.observe(el); });
+} else {
+  counters.forEach(animateCount);
+}
+
+/* ---------- embers canvas ---------- */
+(function embers(){
+  var canvas = $("embers");
+  if (!canvas || reduced) return;
+  var ctx = canvas.getContext("2d");
+  var W = 0, H = 0, parts = [], raf = null, visible = true;
+  var DPR = Math.min(window.devicePixelRatio || 1, 1.5);
+  function resize(){
+    var r = canvas.parentElement.getBoundingClientRect();
+    W = r.width; H = r.height;
+    canvas.width = Math.round(W * DPR);
+    canvas.height = Math.round(H * DPR);
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    var count = Math.min(90, Math.max(34, Math.round(W / 16)));
+    parts = [];
+    for (var i = 0; i < count; i++) parts.push(spawn(true));
+  }
+  function spawn(anywhere){
+    return {
+      x: Math.random() * W,
+      y: anywhere ? Math.random() * H : H + 8,
+      r: 0.8 + Math.random() * 2.1,
+      vy: -(0.18 + Math.random() * 0.55),
+      vx: (Math.random() - 0.5) * 0.22,
+      sway: Math.random() * Math.PI * 2,
+      swaySpeed: 0.004 + Math.random() * 0.012,
+      a: 0.25 + Math.random() * 0.65,
+      hue: 26 + Math.random() * 22
+    };
+  }
+  function tick(){
+    ctx.clearRect(0, 0, W, H);
+    for (var i = 0; i < parts.length; i++){
+      var p = parts[i];
+      p.sway += p.swaySpeed;
+      p.x += p.vx + Math.sin(p.sway) * 0.28;
+      p.y += p.vy;
+      if (p.y < -10 || p.x < -12 || p.x > W + 12) parts[i] = spawn(false);
+      var flicker = 0.75 + Math.sin(p.sway * 3.1) * 0.25;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+      ctx.fillStyle = "hsla(" + p.hue + ",100%,60%," + (p.a * flicker).toFixed(3) + ")";
+      ctx.shadowColor = "rgba(255,130,0,.85)";
+      ctx.shadowBlur = 9;
+      ctx.fill();
+    }
+    ctx.shadowBlur = 0;
+    raf = requestAnimationFrame(tick);
+  }
+  function start(){ if (!raf && visible && !document.hidden) raf = requestAnimationFrame(tick); }
+  function stop(){ if (raf) { cancelAnimationFrame(raf); raf = null; } }
+  resize();
+  start();
+  var resizeTimer;
+  window.addEventListener("resize", function(){
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(resize, 160);
+  });
+  document.addEventListener("visibilitychange", function(){
+    if (document.hidden) stop(); else start();
+  });
+  if ("IntersectionObserver" in window) {
+    new IntersectionObserver(function(entries){
+      visible = entries[0].isIntersecting;
+      if (visible) start(); else stop();
+    }).observe(canvas);
+  }
+})();
+
+/* ---------- calculator ---------- */
+var FIELDS = ["pin", "pout", "tin", "tout", "agents", "calls", "cap"];
+var tweens = {};
+function num(id){
+  var v = parseFloat($(id).value);
+  return isFinite(v) && v > 0 ? v : 0;
+}
+function money(v){
+  if (v >= 1000) return "$" + v.toLocaleString("en-US", { maximumFractionDigits: 0 });
+  if (v >= 100) return "$" + v.toFixed(0);
+  if (v >= 1) return "$" + v.toFixed(2);
+  return "$" + v.toFixed(4);
+}
+function setAnimated(id, value, format){
+  var el = $(id);
+  if (reduced) { el.textContent = format(value); el._val = value; return; }
+  var from = typeof el._val === "number" ? el._val : 0;
+  el._val = value;
+  if (tweens[id]) cancelAnimationFrame(tweens[id]);
+  var start = null, dur = 420;
+  function frame(ts){
+    if (!start) start = ts;
+    var p = Math.min(1, (ts - start) / dur);
+    var eased = 1 - Math.pow(1 - p, 3);
+    el.textContent = format(from + (value - from) * eased);
+    if (p < 1) tweens[id] = requestAnimationFrame(frame);
+  }
+  tweens[id] = requestAnimationFrame(frame);
+}
+
+/* build 30 bars once */
+var barsEl = $("bars"), bars = [];
+for (var i = 0; i < 30; i++){
+  var b = document.createElement("div");
+  b.className = "bar";
+  barsEl.appendChild(b);
+  bars.push(b);
+}
+
+function syncSliderFill(range){
+  var min = parseFloat(range.min), max = parseFloat(range.max), v = parseFloat(range.value);
+  var p = max > min ? ((v - min) / (max - min)) * 100 : 0;
+  range.style.setProperty("--p", p.toFixed(2) + "%");
+}
+function syncPair(id, fromRange){
+  var input = $(id), range = $(id + "Range");
+  if (fromRange) input.value = range.value;
+  else {
+    var v = parseFloat(input.value);
+    if (isFinite(v)) range.value = Math.min(parseFloat(range.max), Math.max(parseFloat(range.min), v));
+  }
+  syncSliderFill(range);
+}
+
+function currentPreset(){
+  var active = document.querySelector('.preset[aria-pressed="true"]');
+  return active ? active.getAttribute("data-preset") : "custom";
+}
+function setPreset(name){
+  document.querySelectorAll(".preset").forEach(function(btn){
+    btn.setAttribute("aria-pressed", btn.getAttribute("data-preset") === name ? "true" : "false");
+  });
+}
 
 function calc(){
-  const pin = num('pin'), pout = num('pout'), tin = num('tin'), tout = num('tout');
-  const agents = Math.max(1, num('agents')), calls = num('calls'), cap = num('cap');
-  const perCall = (tin * pin + tout * pout) / 1e6;
-  const callsDay = agents * calls;
-  const perDay = perCall * callsDay;
-  $('perCall').textContent = money(perCall);
-  $('perDay').textContent = money(perDay);
-  $('perMonth').textContent = money(perDay * 30);
-  $('untilCap').textContent = perCall > 0 && cap > 0 ? Math.floor(cap / perCall).toLocaleString('en-US') : '∞';
-  const pct = cap > 0 ? perDay / cap * 100 : 0;
-  $('capPct').textContent = cap > 0 ? pct.toFixed(0) + '%' : 'no cap';
-  const v = $('verdict');
-  if (cap <= 0){ v.className = 'verdict bad'; v.textContent = 'No cap set. One bad loop and you wake up to a four-figure bill. Set a damn cap.'; }
-  else if (perDay > cap){ v.className = 'verdict bad'; v.textContent = 'Your plan blows the cap by ' + money(perDay - cap) + '/day. Cut calls, cut tokens, or raise the cap on purpose — not by accident.'; }
-  else if (pct > 70){ v.className = 'verdict warn'; v.textContent = 'Inside the cap, but one retry storm eats the rest. Reservation before the call is what saves you here.'; }
-  else { v.className = 'verdict ok'; v.textContent = 'Inside the cap with room to spare. Keep it that way — enforce it in code, not in hope.'; }
+  var pin = num("pin"), pout = num("pout"), tin = num("tin"), tout = num("tout");
+  var agents = Math.max(1, num("agents")), calls = num("calls"), cap = num("cap");
+  var perCall = (tin * pin + tout * pout) / 1e6;
+  var callsDay = agents * calls;
+  var perDay = perCall * callsDay;
+  var perMonth = perDay * 30;
+  var untilCap = perCall > 0 && cap > 0 ? Math.floor(cap / perCall) : Infinity;
+  var pct = cap > 0 ? perDay / cap * 100 : 0;
 
-  const micro = per1M => Math.round(per1M * 1000);
-  const taskCap = Math.max(perCall * 10, 0.01);
-  $('toml').textContent =
-`[team]
-max_cost_usd_per_day = ${cap.toFixed(2)}
-max_cost_usd_per_task = ${taskCap.toFixed(2)}
-max_tokens_per_day = ${Math.round(callsDay * (tin + tout) * 1.2).toLocaleString('en-US').replace(/,/g,'_')}
-
-[[agents]]
-name = "worker"
-# prices: micro-USD per 1k tokens
-price_input_micro_per_1k = ${micro(pin)}
-price_output_micro_per_1k = ${micro(pout)}
-price_cached_input_micro_per_1k = ${micro(pin / 10)}
-price_reasoning_micro_per_1k = ${micro(pout)}
-price_per_request_micro = 0`;
-}
-$('preset').addEventListener('change', e => {
-  if (e.target.value !== 'custom'){
-    const [a, b] = e.target.value.split(',');
-    $('pin').value = a; $('pout').value = b;
+  setAnimated("perDay", perDay, money);
+  setAnimated("perCall", perCall, money);
+  setAnimated("perMonth", perMonth, money);
+  setAnimated("callsDay", callsDay, function(v){ return Math.round(v).toLocaleString("en-US"); });
+  if (isFinite(untilCap)) {
+    setAnimated("untilCap", untilCap, function(v){ return Math.round(v).toLocaleString("en-US"); });
+  } else {
+    $("untilCap").textContent = "∞";
+    $("untilCap")._val = 0;
   }
-  calc();
+  $("capPct").textContent = cap > 0 ? pct.toFixed(0) + "% of $" + cap.toFixed(2) : "no cap set";
+  var fill = $("meterFill");
+  fill.style.width = Math.min(100, pct) + "%";
+  fill.className = "meter-fill" + (cap <= 0 || pct > 100 ? " over" : pct > 70 ? "" : " safe");
+  $("capMeter").setAttribute("aria-valuenow", String(Math.round(Math.min(100, pct))));
+  $("capMeter").setAttribute("aria-valuetext", cap > 0 ? pct.toFixed(0) + "% of daily cap" : "No cap set");
+
+  var v = $("verdict");
+  if (cap <= 0){
+    v.className = "verdict bad";
+    v.textContent = "No cap set. One bad loop and you wake up to a four-figure bill. Set a damn cap.";
+  } else if (perDay > cap){
+    v.className = "verdict bad";
+    v.textContent = "Your plan blows the cap by " + money(perDay - cap) + "/day. Cut calls, cut tokens, or raise the cap on purpose — not by accident.";
+  } else if (pct > 70){
+    v.className = "verdict warn";
+    v.textContent = "Inside the cap, but one retry storm eats the rest. Reservation before the call is what saves you here.";
+  } else {
+    v.className = "verdict ok";
+    v.textContent = "Inside the cap with room to spare. Keep it that way — enforce it in code, not in hope.";
+  }
+
+  /* cumulative 30-day bars */
+  for (var d = 0; d < 30; d++){
+    var cum = perDay * (d + 1);
+    var h = perMonth > 0 ? Math.max(2, (cum / perMonth) * 100) : 2;
+    bars[d].style.height = h + "%";
+    bars[d].title = "Day " + (d + 1) + ": " + money(cum) + " cumulative";
+  }
+  $("chartNote").textContent = money(perMonth) + " by day 30" + (cap > 0 ? " · cap allows " + money(cap * 30) : " · no cap");
+  barsEl.setAttribute("aria-label", "Cumulative spend reaches " + money(perMonth) + " by day 30 at " + money(perDay) + " per day.");
+
+  var micro = function(per1M){ return Math.round(per1M * 1000); };
+  var taskCap = Math.max(perCall * 10, 0.01);
+  $("toml").textContent =
+    "[team]\n" +
+    "max_cost_usd_per_day = " + cap.toFixed(2) + "\n" +
+    "max_cost_usd_per_task = " + taskCap.toFixed(2) + "\n" +
+    "max_tokens_per_day = " + String(Math.round(callsDay * (tin + tout) * 1.2)).replace(/\B(?=(\d{3})+(?!\d))/g, "_") + "\n" +
+    "\n" +
+    "[[agents]]\n" +
+    "name = \"worker\"\n" +
+    "# prices: micro-USD per 1k tokens\n" +
+    "price_input_micro_per_1k = " + micro(pin) + "\n" +
+    "price_output_micro_per_1k = " + micro(pout) + "\n" +
+    "price_cached_input_micro_per_1k = " + micro(pin / 10) + "\n" +
+    "price_reasoning_micro_per_1k = " + micro(pout) + "\n" +
+    "price_per_request_micro = 0";
+}
+
+document.querySelectorAll(".preset").forEach(function(btn){
+  btn.addEventListener("click", function(){
+    setPreset(btn.getAttribute("data-preset"));
+    if (btn.hasAttribute("data-pin")){
+      $("pin").value = btn.getAttribute("data-pin");
+      $("pout").value = btn.getAttribute("data-pout");
+      syncPair("pin", false);
+      syncPair("pout", false);
+    }
+    calc();
+  });
 });
-['pin','pout','tin','tout','agents','calls','cap'].forEach(id => $(id).addEventListener('input', calc));
-$('copy').addEventListener('click', async () => {
-  try { await navigator.clipboard.writeText($('toml').textContent); $('copied').textContent = 'Copied. Go enforce it.'; }
-  catch { $('copied').textContent = 'Copy failed — select the text manually.'; }
+FIELDS.forEach(function(id){
+  $(id + "Range").addEventListener("input", function(){
+    syncPair(id, true);
+    if (id === "pin" || id === "pout") setPreset("custom");
+    calc();
+  });
+  $(id).addEventListener("input", function(){
+    syncPair(id, false);
+    if (id === "pin" || id === "pout") setPreset("custom");
+    calc();
+  });
 });
+
+/* share link via URL params */
+function applyParams(){
+  var q = new URLSearchParams(window.location.search);
+  var touched = false;
+  FIELDS.forEach(function(id){
+    if (q.has(id)){
+      var v = parseFloat(q.get(id));
+      if (isFinite(v) && v >= 0 && v <= 10000000){ $(id).value = v; touched = true; }
+    }
+  });
+  var preset = q.get("preset");
+  if (preset && ["cheap", "mid", "frontier", "custom"].indexOf(preset) >= 0) setPreset(preset);
+  else if (touched) setPreset("custom");
+}
+function shareURL(){
+  var q = new URLSearchParams();
+  FIELDS.forEach(function(id){ q.set(id, $(id).value); });
+  q.set("preset", currentPreset());
+  return window.location.origin + window.location.pathname + "?" + q.toString() + "#calculator";
+}
+
+var statusTimer;
+function showStatus(msg){
+  var s = $("status");
+  s.textContent = msg;
+  clearTimeout(statusTimer);
+  statusTimer = setTimeout(function(){ s.textContent = ""; }, 4200);
+}
+function copyText(text, okMsg){
+  function fallback(){
+    var ta = document.createElement("textarea");
+    ta.value = text;
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    try { document.execCommand("copy"); showStatus(okMsg); }
+    catch (e) { showStatus("Copy failed — select the text manually."); }
+    ta.remove();
+  }
+  if (navigator.clipboard && navigator.clipboard.writeText){
+    navigator.clipboard.writeText(text).then(function(){ showStatus(okMsg); }, fallback);
+  } else fallback();
+}
+$("copyBtn").addEventListener("click", function(){
+  copyText($("toml").textContent, "Copied. Go enforce it.");
+});
+$("shareBtn").addEventListener("click", function(){
+  var url = shareURL();
+  try { history.replaceState(null, "", url); } catch (e) {}
+  copyText(url, "Share link copied — your numbers ride in the URL.");
+});
+$("downloadBtn").addEventListener("click", function(){
+  var blob = new Blob([$("toml").textContent + "\n"], { type: "text/plain;charset=utf-8" });
+  var a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "kancil.toml";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(function(){ URL.revokeObjectURL(a.href); }, 800);
+  showStatus("kancil.toml downloaded.");
+});
+
+applyParams();
+FIELDS.forEach(function(id){ syncPair(id, false); });
 calc();
+})();
 </script>
 </body>
 </html>
