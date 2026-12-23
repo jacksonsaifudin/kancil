@@ -10,7 +10,9 @@ test:
   per task, per agent per day, per day, and global, in tokens and in
   integer micro-USD. If the reservation does not fit, the provider is
   not called. This holds even when several `kancil run` processes race
-  against the same cap.
+  against the same cap. If a provider nevertheless reports usage
+  beyond the reserved worst case, the true amount is recorded, the
+  run halts, and reruns stay halted until the operator reconciles.
 - **No double spending after a crash.** Intent is committed before an
   effect runs, and a `call_started` record commits before any request
   bytes are sent. A crash before that point provably sent nothing, so
@@ -184,8 +186,12 @@ log prefix, config — with a SHA-256 manifest. Backups are sensitive:
 the database holds task prompts and provider replies, so store them
 privately. `kancil restore DIR` verifies the snapshot before
 installing it and invalidates pending approvals rather than
-resurrecting them. Restoring rolls the ledger back to the snapshot;
-charges after the snapshot need operator reconciliation.
+resurrecting them. Paid/completed history recorded after the
+snapshot is carried over it, so restoring can never erase a paid
+call or a completed effect and admit a replay, and budget
+accounting is not reset. If that history cannot be read, restore
+refuses unless `--force` explicitly acknowledges the possible
+loss and the need to reconcile.
 
 ## Commands
 

@@ -521,7 +521,10 @@ fn cmd_status(args: &Args) -> Result<(), (String, u8)> {
         let day = store.budget_totals(Some(&today)).map_err(|e| (e, 2))?;
         let pending = store.pending_approvals().map_err(|e| (e, 2))?;
         let unknown = store.unknown_reservations().map_err(|e| (e, 2))?;
-        let held_micro = day.reserved_micro + day.call_started_micro + day.unknown_micro;
+        let held_micro = day
+            .reserved_micro
+            .saturating_add(day.call_started_micro)
+            .saturating_add(day.unknown_micro);
         println!("team: {}", sanitize_terminal(&config.team.name));
         println!(
             "agents: {}",
@@ -1050,7 +1053,7 @@ fn cmd_budget(args: &Args) -> Result<bool, (String, u8)> {
                 },
                 "totals_today": totals(&day),
                 "totals_global": totals(&global),
-                "invariant": "settled + reserved + call_started + unknown <= cap in every scope",
+                "invariant": "admission: settled + reserved + call_started + unknown + worst case <= cap in every scope; provider overruns settle at the true amount and halt",
                 "reservations": records,
             });
             let text = serde_json::to_string_pretty(&export).unwrap_or_default();
@@ -1298,7 +1301,9 @@ fn cmd_restore(args: &Args) -> Result<bool, (String, u8)> {
         let (current, _) = load_config(args)?;
         let dir_id = resolve_path_identity(&PathBuf::from(dir));
         let ws_id = resolve_path_identity(&current.workspace_path());
-        if dir_id.starts_with(&ws_id) {
+        if dir_id.starts_with(&ws_id)
+            || kancil::identity_contains(&current.workspace_path(), &PathBuf::from(dir))
+        {
             return Err((
                 format!(
                     "backup dir {dir} is inside the current workspace {}; \
@@ -1312,7 +1317,9 @@ fn cmd_restore(args: &Args) -> Result<bool, (String, u8)> {
     {
         let dir_id = resolve_path_identity(&PathBuf::from(dir));
         let ws_id = resolve_path_identity(&backed.workspace_path());
-        if dir_id.starts_with(&ws_id) {
+        if dir_id.starts_with(&ws_id)
+            || kancil::identity_contains(&backed.workspace_path(), &PathBuf::from(dir))
+        {
             return Err((
                 format!(
                     "backup dir {dir} is inside the workspace {}; refusing \
@@ -1427,8 +1434,8 @@ fn cmd_restore(args: &Args) -> Result<bool, (String, u8)> {
             println!(
                 "restored from {dir} (audit seq {}, {} files; checksums and DB \
                  integrity verified before replacing anything; pending/approved \
-                 approvals invalidated; ledger rolled back to the snapshot — \
-                 reconcile any post-snapshot charges/effects before resuming)",
+                 approvals invalidated; post-snapshot paid/completed history \
+                 carried over the snapshot so no paid call can replay)",
                 manifest.audit_seq,
                 manifest.files.len()
             );
@@ -1472,8 +1479,8 @@ fn cmd_restore(args: &Args) -> Result<bool, (String, u8)> {
     println!(
         "restored from {dir} (audit seq {}, {} files; checksums and DB \
          integrity verified before replacing anything; pending/approved \
-         approvals invalidated; ledger rolled back to the snapshot — \
-         reconcile any post-snapshot charges/effects before resuming)",
+         approvals invalidated; post-snapshot paid/completed history \
+         carried over the snapshot so no paid call can replay)",
         manifest.audit_seq,
         manifest.files.len()
     );

@@ -4,7 +4,10 @@
 //! - Hard budget guard: worst-case cost is *reserved* in a SQLite
 //!   transaction before any provider call and *settled* afterwards, in
 //!   integer tokens and micro-USD, per task / agent-day / day / global.
-//!   Invariant: settled + reserved + unknown <= cap in every scope.
+//!   Admission invariant: a call is admitted only while settled +
+//!   reserved + call_started + unknown + worst case <= cap in every
+//!   scope. A provider that reports usage beyond its bound settles
+//!   at the true amount, halts, and the halt persists across reruns.
 //!   A provider timeout after the request may have been charged leaves the
 //!   reservation `unknown` and held; it is never auto-retried.
 //! - No double spending after a crash: intent + idempotency key are
@@ -494,6 +497,32 @@ impl Pricing {
     }
 }
 
+impl Pricing {
+    /// Exact worst-case micro-USD in i128, for overflow detection:
+    /// a saturated i64 reservation must never fit under a huge cap.
+    pub fn worst_case_micro_exact(
+        &self,
+        input_tokens: i64,
+        max_output: i64,
+        reasoning_included: bool,
+    ) -> i128 {
+        let cost = |price: i64, tokens: i64| -> i128 {
+            if price <= 0 || tokens <= 0 {
+                0
+            } else {
+                (price as i128 * tokens as i128 + 999) / 1000
+            }
+        };
+        let input = cost(self.input.max(self.cached_input), input_tokens);
+        let output = if reasoning_included {
+            cost(self.output.max(self.reasoning), max_output)
+        } else {
+            cost(self.output, max_output) + cost(self.reasoning, max_output)
+        };
+        input + output + self.per_request as i128 + 4
+    }
+}
+
 impl Agent {
     pub fn token_limit(&self) -> u64 {
         self.max_tokens_per_task
@@ -553,7 +582,8 @@ pub struct TaskCfg {
 
 /// USD amount from config to integer micro-USD.
 pub fn usd_to_micro(usd: f64) -> i64 {
-    (usd * 1_000_000.0).round() as i64
+    // Floor, never round a cap up past the operator's stated amount.
+    (usd * 1_000_000.0).floor() as i64
 }
 
 /// Cost in micro-USD for `tokens` at `price_micro_per_1k`, rounded up so
@@ -858,8 +888,10 @@ impl Config {
             ("team.max_cost_usd_per_day", self.team.max_cost_usd_per_day),
         ] {
             if let Some(max) = value {
-                if !max.is_finite() || max <= 0.0 || max > 1e12 {
-                    return Err(format!("{name} must be a positive number at most 1e12 USD"));
+                if !max.is_finite() || max < 0.000001 || max > 1e12 {
+                    return Err(format!(
+                        "{name} must be at least 0.000001 and at most 1e12 USD"
+                    ));
                 }
             }
         }
@@ -1022,17 +1054,19 @@ impl Config {
                 ));
             }
             if let Some(max) = agent.max_cost_usd_per_day {
-                if !max.is_finite() || max <= 0.0 {
+                if !max.is_finite() || max < 0.000001 || max > 1e12 {
                     return Err(format!(
-                        "agent {}: max_cost_usd_per_day must be a positive number",
+                        "agent {}: max_cost_usd_per_day must be at least 0.000001 \
+                         and at most 1e12 USD",
                         agent.name
                     ));
                 }
             }
             if let Some(price) = agent.price_per_1k_tokens_usd {
-                if !price.is_finite() || price < 0.0 {
+                if !price.is_finite() || price < 0.0 || price > 1e12 {
                     return Err(format!(
-                        "agent {}: price_per_1k_tokens_usd must be zero or positive",
+                        "agent {}: price_per_1k_tokens_usd must be zero or positive \
+                         and at most 1e12 USD",
                         agent.name
                     ));
                 }
@@ -1376,6 +1410,14 @@ pub fn ip_is_private_or_metadata(ip: &std::net::IpAddr) -> bool {
                 || o[0] == 100 && (64..=127).contains(&o[1]) // CGNAT
                 || o[0] == 192 && o[1] == 0 && o[2] == 0 // 192.0.0.0/24
                 || o[0] == 198 && (o[1] == 18 || o[1] == 19) // 198.18.0.0/15
+                || o[0] >= 224 // multicast + reserved 240/4
+                || o[0] == 192 && o[1] == 0 && o[2] == 2 // TEST-NET-1
+                || o[0] == 198 && o[1] == 51 && o[2] == 100 // TEST-NET-2
+                || o[0] == 203 && o[1] == 0 && o[2] == 113 // TEST-NET-3
+                || o[0] == 192 && o[1] == 88 && o[2] == 99 // 6to4 relay
+                || o[0] == 192 && o[1] == 31 && o[2] == 196
+                || o[0] == 192 && o[1] == 52 && o[2] == 193
+                || o[0] == 192 && o[1] == 175 && o[2] == 48
         }
         std::net::IpAddr::V6(v6) => {
             let seg = v6.segments();
@@ -1392,6 +1434,21 @@ pub fn ip_is_private_or_metadata(ip: &std::net::IpAddr) -> bool {
                 ip_is_private_or_metadata(&std::net::IpAddr::V4(embedded))
             };
             v6.is_loopback()
+                || v6.is_multicast()
+                || seg[0] == 0x2001 && seg[1] == 0x0db8 // documentation
+                || seg[0] == 0x2001 && seg[1] == 0 // Teredo
+                || seg[0] == 0x0100 // discard-only 100::/64 (approx /8 guard)
+                || seg[0] == 0x2001 && seg[1] == 0x0002 // benchmarking
+                || seg[0] == 0x2001 && (seg[1] & 0xfff0) == 0x0020 // ORCHID
+                || (seg[..6] == [0, 0, 0, 0, 0, 0]
+                    && ip_is_private_or_metadata(&std::net::IpAddr::V4(
+                        std::net::Ipv4Addr::new(
+                            (seg[6] >> 8) as u8,
+                            seg[6] as u8,
+                            (seg[7] >> 8) as u8,
+                            seg[7] as u8,
+                        ),
+                    )))
                 || v6.is_unspecified()
                 || v6.is_unique_local()
                 || v6.is_unicast_link_local()
@@ -2115,7 +2172,7 @@ impl ScanBudget {
         ScanBudget {
             work: 0,
             budget: (total_bytes as u64)
-                .saturating_mul(8)
+                .saturating_mul(64)
                 .saturating_add(1_000_000),
         }
     }
@@ -2131,13 +2188,22 @@ impl ScanBudget {
     }
 }
 
-/// A secret with its derived forms precomputed once: the raw value,
-/// its JSON-escaped inner form (when different), and whether it
-/// contains '%' (the only case percent matching is ambiguous).
+/// A secret with its derived forms precomputed once: the raw value
+/// and its JSON-escaped inner form (when different).
 struct PreparedSecret {
     raw: String,
     json_inner: Option<String>,
-    percent_ambiguous: bool,
+    /// Whole-secret derived encodings an echoing peer may use:
+    /// base64 (standard/urlsafe, padded/unpadded), hex, and the
+    /// JSON unicode-escaped form of every character.
+    forms: Vec<String>,
+    /// Base64 of (prefix + secret) where the prefix length is not a
+    /// multiple of 3 shifts the alignment: the first group then
+    /// mixes prefix bits in, but the suffix from character 2
+    /// (1-byte prefix) or 3 (2-byte prefix) is fully determined by
+    /// the secret. Each entry is (suffix, prefix chars to also
+    /// redact backwards). Standard and urlsafe alphabets.
+    b64_shifted: Vec<(String, usize)>,
 }
 
 /// Prepare secrets once, charging the budget for the derivation
@@ -2158,10 +2224,66 @@ fn prepare_secrets(secrets: &[&str], budget: &mut ScanBudget) -> Option<Vec<Prep
             .ok()
             .map(|q| q.trim_start_matches('"').trim_end_matches('"').to_string())
             .filter(|inner| inner != secret && !inner.is_empty());
+        // Derived encodings only for credential-sized secrets;
+        // a giant needle must not burn the scan budget on forms.
+        let b64 = if secret.len() <= 512 {
+            base64_encode(secret.as_bytes())
+        } else {
+            String::new()
+        };
+        let b64url = b64.replace('+', "-").replace('/', "_");
+        let mut forms = if secret.len() > 512 {
+            Vec::new()
+        } else {
+            vec![
+                b64.trim_end_matches('=').to_string(),
+                b64url.trim_end_matches('=').to_string(),
+                b64,
+                b64url,
+                secret.bytes().map(|b| format!("{b:02x}")).collect(),
+                secret.bytes().map(|b| format!("{b:02X}")).collect(),
+                secret
+                    .chars()
+                    .flat_map(|c| {
+                        let mut buf = [0u16; 2];
+                        c.encode_utf16(&mut buf)
+                            .iter()
+                            .map(|u| format!("\\u{u:04x}"))
+                            .collect::<Vec<_>>()
+                    })
+                    .collect(),
+            ]
+        };
+        forms.retain(|f| f.len() >= 8 && f != secret);
+        forms.sort();
+        forms.dedup();
+        // Shifted-alignment base64 suffixes (see PreparedSecret).
+        // The dummy prefix bytes only affect the dropped leading
+        // characters, never the suffix. A minimum suffix length
+        // keeps short secrets from matching random base64 text.
+        let mut b64_shifted: Vec<(String, usize)> = Vec::new();
+        if secret.len() <= 512 {
+            for (prefix, drop) in [(&[0u8][..], 2usize), (&[0u8, 0][..], 3)] {
+                let mut joined = prefix.to_vec();
+                joined.extend_from_slice(secret.as_bytes());
+                let encoded = base64_encode(&joined);
+                let suffix = encoded[drop..].trim_end_matches('=').to_string();
+                if suffix.len() >= 10 {
+                    b64_shifted.push((suffix.clone(), drop));
+                    let urlsafe = suffix.replace('+', "-").replace('/', "_");
+                    if urlsafe != suffix {
+                        b64_shifted.push((urlsafe, drop));
+                    }
+                }
+            }
+            b64_shifted.sort();
+            b64_shifted.dedup();
+        }
         prepared.push(PreparedSecret {
-            percent_ambiguous: secret.as_bytes().contains(&b'%'),
             raw: secret.to_string(),
             json_inner,
+            forms,
+            b64_shifted,
         });
     }
     Some(prepared)
@@ -2184,11 +2306,13 @@ fn redact_prepared(text: &str, secrets: &[PreparedSecret], budget: &mut ScanBudg
     let cap = text.len().saturating_mul(2).saturating_add(1024);
     let mut out = text.to_string();
     for secret in secrets {
-        for form in std::iter::once(&secret.raw).chain(secret.json_inner.iter()) {
-            // Literal search/replace scans the whole text: charge it.
-            if !budget.charge((out.len() as u64).saturating_add(form.len() as u64)) {
-                return "[redacted]".to_string();
-            }
+        if !budget.charge((out.len() as u64).saturating_mul(3)) {
+            return "[redacted]".to_string();
+        }
+        for form in std::iter::once(&secret.raw)
+            .chain(secret.json_inner.iter())
+            .chain(secret.forms.iter())
+        {
             let occurrences = out.matches(form.as_str()).count();
             if occurrences > 0 {
                 if !budget.charge(out.len() as u64) {
@@ -2208,8 +2332,110 @@ fn redact_prepared(text: &str, secrets: &[PreparedSecret], budget: &mut ScanBudg
         if out == "[redacted]" {
             return out;
         }
+        out = apply_span_redact(&out, cap, |on_span| {
+            b64_shift_scan(&out, secret, budget, on_span)
+        });
+        if out == "[redacted]" {
+            return out;
+        }
     }
     out
+}
+
+/// If an HTML entity at `pos` spells byte `want`, return the end
+/// offset. Numeric decimal/hex (semicolon optional, as browsers
+/// accept) and named punctuation entities (semicolon required).
+fn html_entity_at(text: &[u8], pos: usize, want: u8) -> Option<usize> {
+    if text.get(pos) != Some(&b'&') {
+        return None;
+    }
+    if text.get(pos + 1) == Some(&b'#') {
+        let mut i = pos + 2;
+        let radix = if matches!(text.get(i), Some(b'x') | Some(b'X')) {
+            i += 1;
+            16
+        } else {
+            10
+        };
+        let start = i;
+        let mut value: u32 = 0;
+        while i < text.len() && i - start < 10 {
+            let digit = (text[i] as char).to_digit(radix)?;
+            // A non-digit ends the entity; only fail outright when
+            // no digit was seen at all.
+            value = value.saturating_mul(radix).saturating_add(digit);
+            i += 1;
+            if i < text.len() && (text[i] as char).to_digit(radix).is_none() {
+                break;
+            }
+        }
+        if i == start || value != want as u32 {
+            return None;
+        }
+        if text.get(i) == Some(&b';') {
+            i += 1;
+        }
+        return Some(i);
+    }
+    let mut i = pos + 1;
+    while i < text.len() && text[i].is_ascii_alphabetic() && i - pos <= 10 {
+        i += 1;
+    }
+    if i == pos + 1 || text.get(i) != Some(&b';') {
+        return None;
+    }
+    let name = std::str::from_utf8(&text[pos + 1..i]).ok()?;
+    let byte = match name {
+        "amp" => b'&',
+        "lt" => b'<',
+        "gt" => b'>',
+        "quot" => b'"',
+        "apos" => b'\'',
+        "sol" => b'/',
+        "bsol" => b'\\',
+        "plus" => b'+',
+        "equals" => b'=',
+        "hyphen" | "dash" => b'-',
+        "period" => b'.',
+        "colon" => b':',
+        "semi" => b';',
+        "comma" => b',',
+        "lpar" => b'(',
+        "rpar" => b')',
+        "lsqb" => b'[',
+        "rsqb" => b']',
+        "lcub" => b'{',
+        "rcub" => b'}',
+        "num" => b'#',
+        "dollar" => b'$',
+        "percnt" => b'%',
+        "ast" => b'*',
+        "commat" => b'@',
+        "excl" => b'!',
+        "quest" => b'?',
+        "grave" => b'`',
+        "hat" => b'^',
+        "lowbar" => b'_',
+        "verbar" => b'|',
+        "tilde" => b'~',
+        _ => return None,
+    };
+    (byte == want).then_some(i + 1)
+}
+
+/// Value of the two hex digits at `at`, arithmetic only: this is
+/// the matcher's hottest check and must stay cheap on near-miss
+/// text (long runs of hex-digit characters).
+fn hex_pair_value(text: &[u8], at: usize) -> Option<u8> {
+    fn digit(b: u8) -> Option<u8> {
+        match b {
+            b'0'..=b'9' => Some(b - b'0'),
+            b'a'..=b'f' => Some(b - b'a' + 10),
+            b'A'..=b'F' => Some(b - b'A' + 10),
+            _ => None,
+        }
+    }
+    Some(digit(*text.get(at)?)? * 16 + digit(*text.get(at + 1)?)?)
 }
 
 /// Percent-encoded secret matching (M8): find spans of `text` that
@@ -2224,42 +2450,144 @@ fn redact_prepared(text: &str, secrets: &[PreparedSecret], budget: &mut ScanBudg
 fn percent_match_at(
     text: &[u8],
     needle: &[u8],
-    ambiguous: bool,
     start: usize,
     budget: &mut ScanBudget,
 ) -> Option<Option<usize>> {
     // Returns Some(Some(end)) on match, Some(None) on no match,
     // None on budget exhaustion. Iterative (explicit stack), so a
-    // very long secret cannot overflow the call stack. Matching is
-    // deterministic except when a needle byte is '%' itself
-    // (literal '%' vs "%25"); only then is a dead-state set needed.
-    // `ambiguous` is precomputed once per secret: scanning the
-    // whole needle for '%' at every candidate was uncharged work
-    // quadratic in (candidates x needle length).
-    let mut dead: std::collections::HashSet<(usize, usize)> = std::collections::HashSet::new();
+    // very long secret cannot overflow the call stack. Several
+    // encodings can spell the same byte (literal, percent layers,
+    // HTML entity, hex pair), so branching can re-reach the same
+    // (offset, needle index) state many times. A dead-state set
+    // bounds that, but hashing every state would tax the common
+    // single-path walk (a long near-miss needle) heavily, so the
+    // set is enabled only once pops prove branching is actually
+    // happening; states explored before that are re-visited at
+    // most once more. Every visit is charged to the shared
+    // budget, with extra charge while hashing.
+    let mut dead: Option<std::collections::HashSet<(usize, usize)>> = None;
+    let mut pops: usize = 0;
+    let branch_threshold = 8 * (needle.len() + 16);
     let mut stack: Vec<(usize, usize)> = vec![(start, 0)];
     while let Some((pos, idx)) = stack.pop() {
         if idx == needle.len() {
             return Some(Some(pos));
         }
-        if !budget.charge(1) {
+        pops += 1;
+        if dead.is_none() && pops > branch_threshold {
+            dead = Some(std::collections::HashSet::new());
+        }
+        // Each pop checks every encoding branch; charge for that
+        // work so the budget bounds real CPU, not just states.
+        if !budget.charge(if dead.is_some() { 6 } else { 3 }) {
             return None;
         }
-        if ambiguous && !dead.insert((pos, idx)) {
-            continue;
+        if let Some(set) = &mut dead {
+            if !set.insert((pos, idx)) {
+                continue;
+            }
         }
         let want = needle[idx];
-        if pos < text.len() && text[pos] == want {
+        let literal = pos < text.len() && text[pos] == want;
+        if literal {
             stack.push((pos + 1, idx + 1));
         }
-        if pos + 2 < text.len()
-            && text[pos] == b'%'
-            && text[pos + 1].is_ascii_hexdigit()
-            && text[pos + 2].is_ascii_hexdigit()
-        {
-            let hex = std::str::from_utf8(&text[pos + 1..pos + 3]).unwrap_or("0");
-            if u8::from_str_radix(hex, 16).ok() == Some(want) {
+        if pos + 2 < text.len() && text[pos] == b'%' {
+            if hex_pair_value(text, pos + 1) == Some(want) {
                 stack.push((pos + 3, idx + 1));
+            }
+            // Layered percent-encoding: byte b as %XX, then each
+            // extra layer encodes '%' again, giving "%25XX"
+            // (double), "%2525XX" (triple), "%252525XX"
+            // (quadruple). Either hex case, mixed freely with
+            // literal/single-encoded bytes.
+            for layers in 1..=3usize {
+                let hex_at = pos + 1 + 2 * layers;
+                if hex_at + 1 >= text.len() {
+                    continue;
+                }
+                if !(0..layers).all(|k| &text[pos + 1 + 2 * k..pos + 3 + 2 * k] == b"25") {
+                    continue;
+                }
+                if !budget.charge(1) {
+                    return None;
+                }
+                if hex_pair_value(text, hex_at) == Some(want) {
+                    stack.push((hex_at + 2, idx + 1));
+                }
+            }
+        }
+        // HTML entities: decimal "&#115;", hex "&#x73;", and the
+        // named punctuation forms ("&sol;" and friends), mixed
+        // freely with literal bytes.
+        if pos < text.len() && text[pos] == b'&' {
+            if !budget.charge(1) {
+                return None;
+            }
+            if let Some(end) = html_entity_at(text, pos, want) {
+                stack.push((end, idx + 1));
+            }
+        }
+        // Hex byte pairs, optionally 0x-prefixed and optionally
+        // followed by one separator: "73", "73:6b", "73 6b",
+        // "0x73,0x6b" all spell the same bytes as the plain hex
+        // form. The separator is consumed only as its own branch,
+        // so a trailing separator after the last byte is kept.
+        // Fast path: when the literal byte matched, a plain hex
+        // pair at the same offset can also spell it only for
+        // want == b'3' ("33"), so the pair check is skipped on
+        // the common near-miss walk.
+        let pair_starts: [Option<usize>; 2] = [
+            if !literal || want == b'3' {
+                Some(pos)
+            } else {
+                None
+            },
+            if pos + 1 < text.len()
+                && text[pos] == b'0'
+                && (text[pos + 1] == b'x' || text[pos + 1] == b'X')
+            {
+                Some(pos + 2)
+            } else {
+                None
+            },
+        ];
+        for pair_at in pair_starts.into_iter().flatten() {
+            if pair_at + 1 < text.len() && hex_pair_value(text, pair_at) == Some(want) {
+                if pair_at + 2 < text.len()
+                    && matches!(
+                        text[pair_at + 2],
+                        b':' | b' ' | b'-' | b'_' | b'.' | b',' | b'|' | b'/' | b'\\'
+                    )
+                {
+                    stack.push((pair_at + 3, idx + 1));
+                }
+                stack.push((pair_at + 2, idx + 1));
+            }
+        }
+        // JSON escapes in raw (unparsed) text: \u00XX for an ASCII
+        // byte, and backslash escapes (\/, \", \\, \n, ...).
+        if pos + 5 < text.len()
+            && text[pos] == b'\\'
+            && text[pos + 1] == b'u'
+            && text[pos + 2..pos + 6].iter().all(|b| b.is_ascii_hexdigit())
+        {
+            let hex = std::str::from_utf8(&text[pos + 2..pos + 6]).unwrap_or("0");
+            if u16::from_str_radix(hex, 16).ok() == Some(want as u16) {
+                stack.push((pos + 6, idx + 1));
+            }
+        }
+        if pos + 1 < text.len() && text[pos] == b'\\' {
+            let escaped = match text[pos + 1] {
+                b'n' => Some(b'\n'),
+                b'r' => Some(b'\r'),
+                b't' => Some(b'\t'),
+                b'b' => Some(0x08),
+                b'f' => Some(0x0c),
+                other => Some(other),
+            };
+            if escaped == Some(want) {
+                stack.push((pos + 2, idx + 1));
             }
         }
     }
@@ -2286,17 +2614,20 @@ fn percent_scan(
         if !budget.charge(1) {
             return Err(());
         }
+        // Candidate starts: the literal first byte, or an encoding
+        // introducer ('%', '&', '\\'), or a hex pair (plain or
+        // 0x-prefixed) spelling the first byte. The matcher itself
+        // rejects introducers that do not decode to the needle.
+        let hex_pair_at = |at: usize| hex_pair_value(bytes, at) == Some(needle[0]);
         let candidate = bytes[i] == needle[0]
-            || (bytes[i] == b'%'
-                && i + 2 < bytes.len()
-                && bytes[i + 1].is_ascii_hexdigit()
-                && bytes[i + 2].is_ascii_hexdigit()
-                && std::str::from_utf8(&bytes[i + 1..i + 3])
-                    .ok()
-                    .and_then(|h| u8::from_str_radix(h, 16).ok())
-                    == Some(needle[0]));
+            || matches!(bytes[i], b'\\' | b'%' | b'&')
+            || hex_pair_at(i)
+            || (bytes[i] == b'0'
+                && i + 1 < bytes.len()
+                && (bytes[i + 1] == b'x' || bytes[i + 1] == b'X')
+                && hex_pair_at(i + 2));
         if candidate {
-            match percent_match_at(bytes, needle, secret.percent_ambiguous, i, budget) {
+            match percent_match_at(bytes, needle, i, budget) {
                 Some(Some(end)) => {
                     if !on_span(i, end) {
                         return Ok(());
@@ -2313,18 +2644,87 @@ fn percent_scan(
     Ok(())
 }
 
+/// Stream shifted-alignment base64 spans (see PreparedSecret):
+/// each deterministic suffix occurrence, extended backwards over
+/// the mixed prefix characters and forwards over '=' padding, so
+/// no character encoding secret bits survives redaction.
+fn b64_shift_scan(
+    text: &str,
+    secret: &PreparedSecret,
+    budget: &mut ScanBudget,
+    on_span: &mut dyn FnMut(usize, usize) -> bool,
+) -> Result<(), ()> {
+    let bytes = text.as_bytes();
+    // Variants are scanned one at a time, so spans are collected
+    // and sorted before streaming: redaction consumes spans in
+    // ascending order and must never skip an earlier occurrence
+    // of a later variant. Occurrences are budget-charged and each
+    // suffix is at least 10 chars, bounding the span count.
+    let mut spans: Vec<(usize, usize)> = Vec::new();
+    for (suffix, back) in &secret.b64_shifted {
+        if !budget.charge(text.len() as u64) {
+            return Err(());
+        }
+        for (at, _) in text.match_indices(suffix.as_str()) {
+            if !budget.charge(16) {
+                return Err(());
+            }
+            let mut start = at;
+            while start > 0
+                && at - start < *back
+                && (bytes[start - 1].is_ascii_alphanumeric()
+                    || matches!(bytes[start - 1], b'+' | b'/' | b'-' | b'_'))
+            {
+                start -= 1;
+            }
+            let mut end = at + suffix.len();
+            while end < bytes.len() && end - (at + suffix.len()) < 2 && bytes[end] == b'=' {
+                end += 1;
+            }
+            spans.push((start, end));
+        }
+    }
+    spans.sort_unstable();
+    let mut covered_until = 0usize;
+    for (start, end) in spans {
+        if end <= covered_until {
+            continue;
+        }
+        let emit_from = start.max(covered_until);
+        covered_until = end;
+        if !on_span(emit_from, end) {
+            return Ok(());
+        }
+    }
+    Ok(())
+}
+
 fn percent_redact(
     text: &str,
     secret: &PreparedSecret,
     budget: &mut ScanBudget,
     cap: usize,
 ) -> String {
+    apply_span_redact(text, cap, |on_span| {
+        percent_scan(text, secret, budget, on_span)
+    })
+}
+
+fn apply_span_redact(
+    text: &str,
+    cap: usize,
+    scan: impl FnOnce(&mut dyn FnMut(usize, usize) -> bool) -> Result<(), ()>,
+) -> String {
     // Streaming output: spans are consumed as found, retained
     // state is the output itself, capped against amplification.
+    // Spans must arrive in ascending order; a span starting before
+    // the cursor (overlap from a later suffix variant) is skipped,
+    // which is safe only because the earlier span already covered
+    // the secret bytes it encodes.
     let mut out = String::with_capacity(text.len().min(cap));
     let mut cursor = 0usize;
     let mut overflow = false;
-    let result = percent_scan(text, secret, budget, &mut |start, end| {
+    let result = scan(&mut |start, end| {
         if start >= cursor {
             out.push_str(&text[cursor..start]);
             out.push_str("[redacted]");
@@ -2361,18 +2761,19 @@ pub fn text_contains_secret_forms(text: &str, secret: &str) -> bool {
 }
 
 fn text_contains_prepared(text: &str, secret: &PreparedSecret, budget: &mut ScanBudget) -> bool {
-    // Literal searches scan the whole text: charge before searching.
-    if !budget.charge((text.len() as u64).saturating_add(secret.raw.len() as u64)) {
+    if !budget.charge((text.len() as u64).saturating_mul(3)) {
         return true;
     }
     if text.contains(&secret.raw) {
         return true;
     }
     if let Some(inner) = &secret.json_inner {
-        if !budget.charge((text.len() as u64).saturating_add(inner.len() as u64)) {
+        if text.contains(inner.as_str()) {
             return true;
         }
-        if text.contains(inner.as_str()) {
+    }
+    for form in &secret.forms {
+        if text.contains(form.as_str()) {
             return true;
         }
     }
@@ -2380,6 +2781,16 @@ fn text_contains_prepared(text: &str, secret: &PreparedSecret, budget: &mut Scan
     match percent_scan(text, secret, budget, &mut |_, _| {
         found = true;
         false // short-circuit on first match
+    }) {
+        Ok(()) => {}
+        Err(()) => return true,
+    }
+    if found {
+        return true;
+    }
+    match b64_shift_scan(text, secret, budget, &mut |_, _| {
+        found = true;
+        false
     }) {
         Ok(()) => found,
         Err(()) => true,
@@ -2406,10 +2817,45 @@ pub fn value_contains_secret(value: &serde_json::Value, secret: &str) -> bool {
     let mut budget = ScanBudget::for_bytes(value_string_bytes(value));
     match prepare_secrets(&[secret], &mut budget) {
         Some(prepared) => match prepared.first() {
-            Some(one) => value_contains_prepared(value, one, &mut budget),
+            Some(one) => {
+                if value_contains_prepared(value, one, &mut budget) {
+                    return true;
+                }
+                // Split-secret exfiltration: the credential cut
+                // across sibling strings reconstructs by simple
+                // concatenation in document order.
+                let mut joined = String::new();
+                collect_value_strings(value, &mut joined, false);
+                if text_contains_prepared(&joined, one, &mut budget) {
+                    return true;
+                }
+                let mut joined = String::new();
+                collect_value_strings(value, &mut joined, true);
+                text_contains_prepared(&joined, one, &mut budget)
+            }
             None => false,
         },
         None => true,
+    }
+}
+
+fn collect_value_strings(value: &serde_json::Value, out: &mut String, include_keys: bool) {
+    match value {
+        serde_json::Value::String(text) => out.push_str(text),
+        serde_json::Value::Array(items) => {
+            for item in items {
+                collect_value_strings(item, out, include_keys);
+            }
+        }
+        serde_json::Value::Object(map) => {
+            for (key, item) in map {
+                if include_keys {
+                    out.push_str(key);
+                }
+                collect_value_strings(item, out, include_keys);
+            }
+        }
+        _ => {}
     }
 }
 
@@ -2853,7 +3299,7 @@ pub fn agent_api_key(agent: &Agent) -> Result<String, String> {
 /// containing another agent's key must be redacted too.
 /// Unreadable secret sources are skipped here (the owning
 /// agent's own call fails closed on them separately).
-pub fn configured_secrets(config: &Config, audit_key: Option<&[u8]>) -> Vec<String> {
+pub fn configured_secrets(config: &Config, audit_key_value: Option<&[u8]>) -> Vec<String> {
     let mut secrets: Vec<String> = Vec::new();
     for agent in &config.agents {
         if agent.api_key_env.is_some() || agent.api_key_file.is_some() {
@@ -2867,7 +3313,21 @@ pub fn configured_secrets(config: &Config, audit_key: Option<&[u8]>) -> Vec<Stri
             }
         }
     }
-    if let Some(key) = audit_key {
+    // The audit key is part of the set even when the caller did
+    // not pass one: load it from the config so no call site can
+    // accidentally redact provider/tool/audit content with a list
+    // that is missing it. An unreadable audit key is skipped here
+    // like other unreadable sources; the audit path itself fails
+    // closed on it separately.
+    let loaded_audit_key;
+    let audit_key_value = match audit_key_value {
+        Some(key) => Some(key),
+        None => {
+            loaded_audit_key = audit_key(config).ok().flatten();
+            loaded_audit_key.as_deref()
+        }
+    };
+    if let Some(key) = audit_key_value {
         let value = String::from_utf8_lossy(key).trim().to_string();
         if !value.is_empty() && !secrets.contains(&value) {
             secrets.push(value);
@@ -3129,6 +3589,29 @@ pub fn now_unix() -> u64 {
         .unwrap_or(0)
 }
 
+/// Wall clock with a persisted high-water mark: approval expiry is
+/// judged against max(now, highest time ever recorded), so a clock
+/// rollback (NTP step, VM snapshot restore) cannot resurrect an
+/// expired approval. The mark is bumped in `recover`.
+fn effective_now(conn: &Connection) -> i64 {
+    let now = now_unix() as i64;
+    let high: i64 = conn
+        .query_row(
+            "SELECT CAST(value AS INTEGER) FROM meta WHERE key='clock_high_water'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap_or(0);
+    now.max(high)
+}
+
+fn bump_clock_high_water(tx: &Transaction) {
+    let _ = tx.execute(
+        "INSERT INTO meta(key,value) VALUES('clock_high_water',?1)          ON CONFLICT(key) DO UPDATE SET value=MAX(CAST(value AS INTEGER),?1)",
+        params![now_unix() as i64],
+    );
+}
+
 /// Strip terminal control characters (escape sequences etc.) from
 /// untrusted text before it reaches the operator terminal. Newlines
 /// and tabs survive; everything else control becomes U+FFFD.
@@ -3275,15 +3758,55 @@ impl Job {
     }
 }
 
+/// Normalized effective provider endpoint of one agent for
+/// approval binding: scheme, host, port, and destination path
+/// exactly as the HTTP client will use them (default ports made
+/// explicit, host lowercased, trailing slashes dropped). An
+/// approval granted for one endpoint must never authorize a
+/// request to another. Unparseable values bind as their raw text
+/// so distinct broken values still produce distinct fingerprints
+/// (validation refuses them before any call anyway).
+fn endpoint_identity(agent: &Agent) -> String {
+    let Some(base) = agent.base_url.as_deref() else {
+        return "none".to_string();
+    };
+    let base = base.trim();
+    if base.is_empty() {
+        return "none".to_string();
+    }
+    match parse_target_endpoint(agent) {
+        Ok(target) => {
+            let rest = base.split("://").nth(1).unwrap_or("");
+            let path = match rest.find('/') {
+                Some(idx) => rest[idx..].trim_end_matches('/'),
+                None => "",
+            };
+            let path = if path.is_empty() { "/" } else { path };
+            format!(
+                "{}://{}:{}{}",
+                target.scheme,
+                normalize_host(&target.host),
+                target.port,
+                path
+            )
+        }
+        Err(_) => format!("raw:{base}"),
+    }
+}
+
 /// Approval fingerprint for a job: team + mode + involved agents
-/// (name/provider/model/role/tools/limit) + effective security policy
-/// (file-write approval, tool size bounds) + workspace + exact task
-/// text. This is the action hash approvals bind to: changing the
-/// prompt, a model, a role, or the write-approval policy changes it,
-/// so an approval granted under one policy can never be consumed
-/// under a weaker one. It is deliberately NOT the execution identity
-/// (see `execution_key`): mutable policy must not hide unresolved
-/// work or split per-task accounting.
+/// (name/provider/model/role/tools/limit/endpoint) + effective
+/// security policy (file-write approval, tool size bounds) +
+/// workspace + exact task text. This is the action hash approvals
+/// bind to: changing the prompt, a model, a role, the provider
+/// endpoint, or the write-approval policy changes it, so an
+/// approval granted under one policy or for one endpoint can
+/// never be consumed under a weaker one or sent elsewhere. It is
+/// deliberately NOT the execution identity (see
+/// `execution_key`): mutable policy must not hide unresolved
+/// work or split per-task accounting. The v4 material adds the
+/// endpoint, so approvals recorded under v3 simply never match
+/// and a fresh approval is required after upgrade.
 pub fn job_key(config: &Config, job: &Job) -> String {
     let (mode, agents): (&str, Vec<&Agent>) = match job {
         Job::Pipeline { .. } => ("pipeline", config.agents.iter().collect()),
@@ -3293,19 +3816,20 @@ pub fn job_key(config: &Config, job: &Job) -> String {
         .iter()
         .map(|a| {
             format!(
-                "{}/{}/{}/role={}/tools={}/limit={}",
+                "{}/{}/{}/role={}/tools={}/limit={}/endpoint={}",
                 a.name,
                 a.provider,
                 a.display_model(),
                 &sha256_hex(a.role.as_bytes())[..12],
                 a.tools.join("+"),
-                a.token_limit()
+                a.token_limit(),
+                endpoint_identity(a)
             )
         })
         .collect::<Vec<_>>()
         .join(",");
     let material = format!(
-        "kancil-job-v3\nteam={}\nmode={mode}\ntask={}\nworkspace={}\nagents={agent_part}\n\
+        "kancil-job-v4\nteam={}\nmode={mode}\ntask={}\nworkspace={}\nagents={agent_part}\n\
          policy=file_write_requires_approval:{};delete_requires_approval:true;\
          max_read_bytes:{};max_write_bytes:{}\nprompt={}",
         config.team.name,
@@ -3476,6 +4000,7 @@ pub fn action_hash_short(job_key: &str) -> String {
 // ---------------------------------------------------------------- audit log
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct LogEntry {
     #[serde(default)]
     pub seq: i64,
@@ -3563,7 +4088,10 @@ impl AuditEvent {
 /// including operator approval decisions and expiry.
 pub fn audit_summary(config: &Config, text: &str, max: usize) -> String {
     if config.team.audit_full_content {
-        summarize(text, max)
+        // Full content still never carries a configured credential.
+        let secrets = configured_secrets(config, None);
+        let refs: Vec<&str> = secrets.iter().map(|s| s.as_str()).collect();
+        summarize(&redact_secrets(text, &refs), max)
     } else if text.is_empty() {
         String::new()
     } else {
@@ -3620,8 +4148,56 @@ fn canonical_entry(e: &LogEntry) -> String {
     )
 }
 
+fn is_hmac_alg(alg: &str) -> bool {
+    matches!(alg, "hmac-sha256" | "hmac-sha256-v2")
+}
+fn is_plain_alg(alg: &str) -> bool {
+    matches!(alg, "sha256" | "sha256-v2")
+}
+/// Length-prefixed canonical form (v2): field boundaries can never
+/// be shifted by embedded newlines/labels, options are distinct
+/// from empty, and cost_usd is bound by exact bit pattern.
+fn canonical_entry_v2(e: &LogEntry) -> String {
+    let fields: Vec<String> = vec![
+        e.seq.to_string(),
+        e.ts_unix.to_string(),
+        e.event.clone(),
+        e.team.clone(),
+        e.agent.clone(),
+        e.task_id.clone(),
+        e.status.clone(),
+        e.task_summary.clone(),
+        e.result_summary.clone(),
+        e.prompt_tokens.to_string(),
+        e.completion_tokens.to_string(),
+        e.total_tokens.to_string(),
+        e.cost_micro
+            .map(|v| format!("some:{v}"))
+            .unwrap_or_else(|| "none".into()),
+        e.cost_usd
+            .map(|v| format!("some:{}", v.to_bits()))
+            .unwrap_or_else(|| "none".into()),
+        e.action_hash
+            .as_ref()
+            .map(|v| format!("some:{v}"))
+            .unwrap_or_else(|| "none".into()),
+        e.duration_ms.to_string(),
+        e.prev_hash.clone(),
+        e.hash_alg.clone(),
+    ];
+    let mut out = String::from("kancil-audit-v2");
+    for field in fields {
+        out.push_str(&format!("\n{}:", field.len()));
+        out.push_str(&field);
+    }
+    out
+}
 fn hash_entry(e: &LogEntry, key: Option<&[u8]>) -> String {
-    let canonical = canonical_entry(e);
+    let canonical = if e.hash_alg.ends_with("-v2") {
+        canonical_entry_v2(e)
+    } else {
+        canonical_entry(e)
+    };
     match key {
         Some(k) => hmac_sha256_hex(k, canonical.as_bytes()),
         None => sha256_hex(canonical.as_bytes()),
@@ -3895,17 +4471,31 @@ pub fn verify_log_with_options(
     let mut count = 0usize;
     let mut alg = String::new();
     let mut seen_hmac = false;
+    if let Some(a) = anchor {
+        if a.seq <= 0
+            || a.kind != "hash-anchor-not-a-signature"
+            || !matches!(
+                a.hash_alg.as_str(),
+                "sha256" | "hmac-sha256" | "sha256-v2" | "hmac-sha256-v2"
+            )
+            || a.hash.len() != 64
+            || !a.hash.chars().all(|c| c.is_ascii_hexdigit())
+        {
+            return Err("audit verify FAILED: invalid hash anchor".into());
+        }
+    }
     if let Some(cutoff) = allow_legacy_until_seq {
         if cutoff < 0 {
             return Err("audit verify FAILED: --allow-legacy-until must not be negative".into());
         }
     }
     let mut anchor_hash_seen: Option<String> = None;
+    let mut anchor_alg_seen: Option<String> = None;
     let mut last_hash = String::new();
     // Per-entry (seq, prev_hash, hash, hash_alg) for full outbox
     // parity against the state DB: checking only the
     // tail let a rewritten middle entry pass when the tail matched.
-    let mut parity: Vec<(i64, String, String, String)> = Vec::new();
+    let mut parity: Vec<LogEntry> = Vec::new();
     // Streamed line by line with a pre-allocation bound; the whole
     // log is never retained.
     loop {
@@ -3946,17 +4536,17 @@ pub fn verify_log_with_options(
                 entry.seq
             ));
         }
-        if entry.hash_alg != "hmac-sha256" && entry.hash_alg != "sha256" {
+        if !is_hmac_alg(&entry.hash_alg) && !is_plain_alg(&entry.hash_alg) {
             return Err(format!(
                 "audit verify FAILED at seq {}: unknown hash algorithm {:?}",
                 entry.seq, entry.hash_alg
             ));
         }
-        if entry.hash_alg == "hmac-sha256" {
+        if is_hmac_alg(&entry.hash_alg) {
             seen_hmac = true;
         }
         if key.is_some()
-            && entry.hash_alg != "hmac-sha256"
+            && !is_hmac_alg(&entry.hash_alg)
             && (seen_hmac || entry.seq > allow_legacy_until_seq.unwrap_or(0))
         {
             return Err(format!(
@@ -3968,14 +4558,14 @@ pub fn verify_log_with_options(
                 entry.seq, entry.hash_alg
             ));
         }
-        if entry.hash_alg == "hmac-sha256" && key.is_none() {
+        if is_hmac_alg(&entry.hash_alg) && key.is_none() {
             return Err(format!(
                 "audit verify cannot check seq {}: entries are HMAC-chained; \
                  provide the audit key (KANCIL_AUDIT_KEY or config)",
                 entry.seq
             ));
         }
-        let entry_key = if entry.hash_alg == "hmac-sha256" {
+        let entry_key = if is_hmac_alg(&entry.hash_alg) {
             key
         } else {
             None
@@ -3986,17 +4576,30 @@ pub fn verify_log_with_options(
                 entry.seq
             ));
         }
+        // Fields the canonical hash rounds (cost_usd to 6dp) or
+        // derives (total_tokens) must still be exactly consistent:
+        // sub-micro cost edits must not pass verification.
+        let cost_ok = match (entry.cost_micro, entry.cost_usd) {
+            (Some(micro), Some(usd)) => usd == micro as f64 / 1_000_000.0,
+            (None, None) => true,
+            _ => false,
+        };
+        if !cost_ok
+            || entry.total_tokens != entry.prompt_tokens.saturating_add(entry.completion_tokens)
+        {
+            return Err(format!(
+                "audit verify FAILED at seq {}: inconsistent derived fields \
+                 (cost_usd/total_tokens were modified)",
+                entry.seq
+            ));
+        }
         if let Some(a) = anchor {
             if entry.seq == a.seq {
                 anchor_hash_seen = Some(entry.hash.clone());
+                anchor_alg_seen = Some(entry.hash_alg.clone());
             }
         }
-        parity.push((
-            entry.seq,
-            entry.prev_hash.clone(),
-            entry.hash.clone(),
-            entry.hash_alg.clone(),
-        ));
+        parity.push(entry.clone());
         alg = entry.hash_alg.clone();
         last_hash = entry.hash.clone();
         prev_hash = entry.hash.clone();
@@ -4013,7 +4616,7 @@ pub fn verify_log_with_options(
             ));
         }
         match &anchor_hash_seen {
-            Some(h) if h == &a.hash => {}
+            Some(h) if h == &a.hash && anchor_alg_seen.as_deref() == Some(a.hash_alg.as_str()) => {}
             _ => {
                 return Err(format!(
                     "audit verify FAILED against hash anchor: entry at seq {} \
@@ -4072,7 +4675,13 @@ pub fn verify_log_with_options(
             // Full parity: every log entry must match the outbox
             // row at the same seq (prev_hash, hash, algorithm, and
             // exported flag), not only the tail.
-            for (seq, prev_hash, hash, hash_alg) in &parity {
+            for log_entry in &parity {
+                let (seq, prev_hash, hash, hash_alg) = (
+                    &log_entry.seq,
+                    &log_entry.prev_hash,
+                    &log_entry.hash,
+                    &log_entry.hash_alg,
+                );
                 let row: Option<(String, String, String, i64)> = conn
                     .query_row(
                         "SELECT prev_hash, hash, hash_alg, exported \
@@ -4090,7 +4699,15 @@ pub fn verify_log_with_options(
                             && exported == 1 =>
                     {
                         let entry = outbox_entry(&conn, *seq)?;
-                        let entry_key = if hash_alg == "hmac-sha256" { key } else { None };
+                        if serde_json::to_string(&entry).ok()
+                            != serde_json::to_string(log_entry).ok()
+                        {
+                            return Err(format!(
+                                "audit verify FAILED: state DB outbox row {seq} was modified \
+                                 (log content does not match)"
+                            ));
+                        }
+                        let entry_key = if is_hmac_alg(hash_alg) { key } else { None };
                         if hash_entry(&entry, entry_key) != *hash {
                             return Err(format!(
                                 "audit verify FAILED: state DB outbox row {seq} was modified"
@@ -4163,6 +4780,7 @@ CREATE TABLE IF NOT EXISTS reservations (
     step_key TEXT NOT NULL,
     job_key TEXT NOT NULL,
     agent TEXT NOT NULL,
+    agent_identity TEXT NOT NULL DEFAULT '',
     date TEXT NOT NULL,
     reserved_tokens INTEGER NOT NULL,
     reserved_micro INTEGER NOT NULL,
@@ -4356,6 +4974,11 @@ pub struct Store {
     runner_id: Option<String>,
     runner_token: Option<RunnerToken>,
     participation: Option<std::fs::File>,
+    /// (device, inode) of the state file at open. A restore
+    /// installs by rename, replacing the inode; a Store opened
+    /// before that must never write into the unlinked old file
+    /// and report false success.
+    state_identity: Option<(u64, u64)>,
 }
 
 #[derive(Clone)]
@@ -4364,6 +4987,31 @@ struct RunnerToken {
     epoch: i64,
     incarnation: i64,
     heartbeat_failed: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// Progress proof for the heartbeat: every successful fencing
+    /// check (each admission/settlement transaction) ticks this.
+    /// The heartbeat thread renews the lease only while progress
+    /// is recent, so a hung main thread cannot keep its lease —
+    /// and its budget/step holds — alive forever.
+    progress_base: Instant,
+    last_progress_ms: std::sync::Arc<std::sync::atomic::AtomicU64>,
+}
+
+impl RunnerToken {
+    fn tick_progress(&self) {
+        self.last_progress_ms.store(
+            self.progress_base.elapsed().as_millis() as u64,
+            std::sync::atomic::Ordering::SeqCst,
+        );
+    }
+
+    fn progress_age(&self) -> Duration {
+        let last = self
+            .last_progress_ms
+            .load(std::sync::atomic::Ordering::SeqCst);
+        self.progress_base
+            .elapsed()
+            .saturating_sub(Duration::from_millis(last))
+    }
 }
 
 fn check_runner(conn: &Connection, token: &RunnerToken) -> Result<(), String> {
@@ -4385,6 +5033,7 @@ fn check_runner(conn: &Connection, token: &RunnerToken) -> Result<(), String> {
     if !valid {
         return Err("runner fenced: lease expired or epoch revoked; stop and reconcile".into());
     }
+    token.tick_progress();
     Ok(())
 }
 
@@ -4646,7 +5295,11 @@ pub fn ensure_private_dir(dir: &Path) -> Result<(), String> {
                     builder.mode(0o700);
                 }
                 match builder.create(&prefix) {
-                    Ok(()) => {}
+                    Ok(()) => {
+                        // Directory entry must survive power loss before
+                        // any ledger/effect is recorded inside it.
+                        sync_parent_dir(&prefix)?;
+                    }
                     Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
                         // Lost a creation race: re-validate what appeared.
                         let meta = std::fs::symlink_metadata(&prefix).map_err(|e| {
@@ -5003,7 +5656,7 @@ fn audit_tx(tx: &Transaction, event: &AuditEvent, key: Option<&[u8]>) -> Result<
         // an HMAC chain that a later keyed export would publish.
         let hmac_entries: i64 = tx
             .query_row(
-                "SELECT COUNT(*) FROM audit_outbox WHERE hash_alg='hmac-sha256'",
+                "SELECT COUNT(*) FROM audit_outbox WHERE hash_alg IN ('hmac-sha256','hmac-sha256-v2')",
                 [],
                 |row| row.get(0),
             )
@@ -5016,9 +5669,9 @@ fn audit_tx(tx: &Transaction, event: &AuditEvent, key: Option<&[u8]>) -> Result<
         }
     }
     let alg = if key.is_some() {
-        "hmac-sha256"
+        "hmac-sha256-v2"
     } else {
-        "sha256"
+        "sha256-v2"
     };
     // Bounded fields: a serialized audit entry can never approach
     // the reader's 1 MiB line cap, whatever a provider/config put
@@ -5140,6 +5793,7 @@ pub const REQUIRED_SCHEMA: &[(&str, &[(&str, &str)])] = &[
             ("step_key", "TEXT"),
             ("job_key", "TEXT"),
             ("agent", "TEXT"),
+            ("agent_identity", "TEXT"),
             ("date", "TEXT"),
             ("reserved_tokens", "INTEGER"),
             ("reserved_micro", "INTEGER"),
@@ -5279,6 +5933,7 @@ pub const REQUIRED_SCHEMA: &[(&str, &[(&str, &str)])] = &[
 /// Columns `migrate` can add to a pre-existing DB; everything else
 /// must already be present in a DB that claims to be ours.
 const MIGRATION_COLUMNS: &[(&str, &str)] = &[
+    ("reservations", "agent_identity"),
     ("reservations", "lease_expires_ts"),
     ("reservations", "call_started_ts"),
     ("reservations", "resolved_reason"),
@@ -5671,6 +6326,7 @@ fn migrate(conn: &Connection) -> Result<(), String> {
         }
         Ok(())
     };
+    add("reservations", "agent_identity", "TEXT NOT NULL DEFAULT ''")?;
     add("reservations", "lease_expires_ts", "INTEGER")?;
     add("reservations", "call_started_ts", "INTEGER")?;
     add("reservations", "resolved_reason", "TEXT")?;
@@ -6068,6 +6724,57 @@ impl Store {
                 Err(e) => return Err(e),
             }
         }
+        // Status-domain validation: a corrupted/crafted status must
+        // fail closed, never silently drop out of money accounting
+        // or clear an unknown hold.
+        for (table, allowed) in [
+            (
+                "reservations",
+                &["reserved", "call_started", "settled", "unknown", "released"][..],
+            ),
+            (
+                "tool_intents",
+                &["started", "completed", "unknown", "failed", "resolved"][..],
+            ),
+            (
+                "steps",
+                &[
+                    "started",
+                    "completed",
+                    "unknown",
+                    "failed",
+                    "parked",
+                    "awaiting_approval",
+                ][..],
+            ),
+            (
+                "approvals",
+                &[
+                    "pending", "approved", "used", "rejected", "expired", "resolved",
+                ][..],
+            ),
+        ] {
+            let mut stmt = conn
+                .prepare(&format!("SELECT DISTINCT status FROM {table}"))
+                .map_err(|e| format!("status domain check failed: {e}"))?;
+            let statuses: Vec<String> = stmt
+                .query_map([], |row| row.get(0))
+                .map_err(|e| format!("status domain check failed: {e}"))?
+                .collect::<Result<_, _>>()
+                .map_err(|e| format!("status domain check failed: {e}"))?;
+            drop(stmt);
+            if let Some(bad) = statuses.iter().find(|st| !allowed.contains(&st.as_str())) {
+                return Err(format!(
+                    "state database {table} contains unrecognized status {bad:?}; \
+                     refusing new effects (corrupt or crafted ledger; restore \
+                     from backup)"
+                ));
+            }
+        }
+        if created_fresh {
+            // DB/WAL/SHM directory entries durable before first effect.
+            sync_parent_dir(state_path)?;
+        }
         // Permissions are part of the guarantee: failures propagate.
         chmod_0600_checked(state_path)?;
         for suffix in ["-wal", "-shm"] {
@@ -6089,6 +6796,7 @@ impl Store {
             runner_id: None,
             runner_token: None,
             participation: None,
+            state_identity: path_identity(state_path),
         })
     }
 
@@ -6194,6 +6902,14 @@ impl Store {
     }
 
     pub fn check_restore_fence(&self) -> Result<(), String> {
+        if let Some(opened) = self.state_identity {
+            if path_identity(&self.state_path) != Some(opened) {
+                return Err(
+                    "state database was replaced (restore) since this process                      opened it; refusing to write into the old file — re-run                      the command"
+                        .to_string(),
+                );
+            }
+        }
         let journal = sidecar_path(&self.state_path, ".restore-journal");
         if journal.exists() {
             return Err(format!(
@@ -6322,7 +7038,7 @@ impl Store {
                         let content_ok = match &parsed {
                             Some(entry) => {
                                 let entry_key =
-                                    if entry.hash_alg == "hmac-sha256" {
+                                    if is_hmac_alg(&entry.hash_alg) {
                                         match self.audit_key.as_deref() {
                                             Some(k) => Some(k),
                                             None => return Err(
@@ -6347,16 +7063,10 @@ impl Store {
                             {
                                 // Compare against the DB outbox per entry
                                 // (streaming; no retained hash list).
-                                let db_hash: Option<String> = self
-                                    .conn
-                                    .query_row(
-                                        "SELECT hash FROM audit_outbox WHERE seq=?1",
-                                        params![entry.seq],
-                                        |row| row.get(0),
-                                    )
-                                    .optional()
-                                    .map_err(|e| format!("audit export query failed: {e}"))?;
-                                if db_hash.as_deref() != Some(entry.hash.as_str()) {
+                                let db_entry = outbox_entry(&self.conn, entry.seq).ok();
+                                if db_entry.as_ref().map(|e| serde_json::to_string(e).ok())
+                                    != Some(serde_json::to_string(&entry).ok())
+                                {
                                     present_mismatch = true;
                                 }
                                 prev_hash = entry.hash.clone();
@@ -6469,12 +7179,105 @@ impl Store {
                 })
             })
             .map_err(|e| format!("audit export query failed: {e}"))?;
+        let mut suffix: Vec<LogEntry> = Vec::new();
+        for row in rows {
+            suffix.push(row.map_err(|e| format!("audit export row failed: {e}"))?);
+        }
+        drop(stmt);
+        // Pre-validate the whole suffix before writing any bytes:
+        // a forged/gapped/downgraded outbox row must halt export,
+        // never be laundered into the log and checkpoint-masked.
+        {
+            let prefix_hmac: i64 = tx
+                .query_row(
+                    "SELECT COUNT(*) FROM audit_outbox WHERE seq<=?1 \
+                     AND hash_alg IN ('hmac-sha256','hmac-sha256-v2')",
+                    params![present_max],
+                    |row| row.get(0),
+                )
+                .map_err(|e| format!("audit export query failed: {e}"))?;
+            let mut seen_hmac = prefix_hmac > 0;
+            let mut expect_prev = verified_tip.clone();
+            for (expect_seq, entry) in (present_max + 1..).zip(suffix.iter()) {
+                let key = if is_hmac_alg(&entry.hash_alg) {
+                    seen_hmac = true;
+                    match self.audit_key.as_deref() {
+                        Some(k) => Some(k),
+                        None => {
+                            return Err("audit export halted: suffix is HMAC-chained but no \
+                                 audit key is available; refusing to append"
+                                .to_string())
+                        }
+                    }
+                } else if is_plain_alg(&entry.hash_alg) {
+                    if seen_hmac {
+                        return Err(format!(
+                            "audit export halted: plain-hash entry at seq {} after \
+                             HMAC entries; refusing to append a downgrade",
+                            entry.seq
+                        ));
+                    }
+                    None
+                } else {
+                    return Err(format!(
+                        "audit export halted: unknown hash algorithm {:?} at seq {}; \
+                         refusing to append",
+                        entry.hash_alg, entry.seq
+                    ));
+                };
+                if entry.seq != expect_seq
+                    || entry.prev_hash != expect_prev
+                    || hash_entry(entry, key) != entry.hash
+                {
+                    return Err(format!(
+                        "audit export halted: outbox suffix entry seq {} is gapped, \
+                         unlinked, or forged; refusing to append or checkpoint",
+                        entry.seq
+                    ));
+                }
+                expect_prev = entry.hash.clone();
+            }
+        }
+        // Recovery evidence is created in THIS transaction and
+        // appended in THIS export: a crash/failure can never heal
+        // a truncation silently without its audit_recovery record.
+        let mut recovery_reasons: Vec<String> = Vec::new();
+        if truncate_to.is_some() {
+            recovery_reasons.push(format!(
+                "partial last audit line truncated to seq {present_max}; \
+                 exporter resumed from the outbox with no gap"
+            ));
+        }
+        if missing_exported {
+            recovery_reasons.push(format!(
+                "exported audit entries seq {}..={exported_max} were missing \
+                 from the log file; re-exported from the outbox with no gap",
+                present_max + 1
+            ));
+        }
+        if !recovery_reasons.is_empty() && record_recovery {
+            let event = AuditEvent {
+                event: "audit_recovery".to_string(),
+                team: String::new(),
+                agent: "-".to_string(),
+                task_id: "-".to_string(),
+                status: "recovered".to_string(),
+                task_summary: String::new(),
+                result_summary: recovery_reasons.join("; "),
+                prompt_tokens: 0,
+                completion_tokens: 0,
+                cost_micro: None,
+                action_hash: None,
+                duration_ms: 0,
+            };
+            let seq = audit_tx(&tx, &event, self.audit_key.as_deref())?;
+            suffix.push(outbox_entry(&tx, seq)?);
+        }
         let mut exported_up_to = present_max;
         let mut appended_bytes: u64 = 0;
         let mut appended_tip = verified_tip.clone();
         let mut out_file: Option<std::fs::File> = None;
-        for row in rows {
-            let entry = row.map_err(|e| format!("audit export row failed: {e}"))?;
+        for entry in &suffix {
             if out_file.is_none() {
                 let mut options = std::fs::OpenOptions::new();
                 options.create(true).append(true);
@@ -6504,7 +7307,6 @@ impl Store {
             appended_tip = entry.hash.clone();
             exported_up_to = entry.seq;
         }
-        drop(stmt);
         if let Some(file) = out_file {
             file.sync_all()
                 .map_err(|e| format!("cannot sync log {}: {e}", self.log_path.display()))?;
@@ -6543,43 +7345,6 @@ impl Store {
         store_audit_checkpoint(&tx, checkpoint.as_ref())?;
         tx.commit()
             .map_err(|e| format!("audit export commit failed: {e}"))?;
-        let mut recovery_reasons: Vec<String> = Vec::new();
-        if truncate_to.is_some() {
-            recovery_reasons.push(format!(
-                "partial last audit line truncated to seq {present_max}; \
-                 exporter resumed from the outbox with no gap"
-            ));
-        }
-        if missing_exported {
-            recovery_reasons.push(format!(
-                "exported audit entries seq {}..={exported_max} were missing \
-                 from the log file; re-exported from the outbox with no gap",
-                present_max + 1
-            ));
-        }
-        if !recovery_reasons.is_empty() && record_recovery {
-            // The recovery takes the following sequence; the exported file
-            // stays contiguous with no gap and no duplicate.
-            let event = AuditEvent {
-                event: "audit_recovery".to_string(),
-                team: String::new(),
-                agent: "-".to_string(),
-                task_id: "-".to_string(),
-                status: "recovered".to_string(),
-                task_summary: String::new(),
-                result_summary: recovery_reasons.join("; "),
-                prompt_tokens: 0,
-                completion_tokens: 0,
-                cost_micro: None,
-                action_hash: None,
-                duration_ms: 0,
-            };
-            let tx = begin_tx(&mut self.conn)?;
-            audit_tx(&tx, &event, self.audit_key.as_deref())?;
-            tx.commit()
-                .map_err(|e| format!("audit recovery commit failed: {e}"))?;
-            self.export_audit_inner(false)?;
-        }
         Ok(())
     }
 
@@ -6661,6 +7426,8 @@ impl Store {
             epoch: 1,
             incarnation,
             heartbeat_failed: Default::default(),
+            progress_base: Instant::now(),
+            last_progress_ms: Default::default(),
         });
         Ok(())
     }
@@ -6686,12 +7453,15 @@ impl Store {
         let mut recovered = 0usize;
         {
             let tx = begin_tx(&mut self.conn)?;
+            bump_clock_high_water(&tx);
             // Keep operation locks until COMMIT: no suspended owner can
             // pass admission between revocation and recovery writes.
             let mut fenced_locks = std::collections::HashMap::new();
             let expired: Vec<String> = {
                 let mut stmt = tx
-                    .prepare("SELECT runner_id FROM runners WHERE lease_expires_ts<=?1")
+                    .prepare(
+                        "SELECT r.runner_id FROM runners r                          LEFT JOIN runner_epochs e ON e.runner_id=r.runner_id                          WHERE r.lease_expires_ts<=?1 AND (COALESCE(e.epoch,1)<=1                            OR EXISTS(SELECT 1 FROM steps st WHERE st.claim_runner=r.runner_id AND st.status='started')                            OR EXISTS(SELECT 1 FROM tool_intents ti WHERE ti.claim_runner=r.runner_id AND ti.status='started'))",
+                    )
                     .map_err(|e| format!("fence scan failed: {e}"))?;
                 let rows = stmt
                     .query_map(params![now_unix() as i64], |r| r.get(0))
@@ -6932,6 +7702,70 @@ impl Store {
                     recovered += 1;
                 }
             }
+            // Release reservations whose lease expired before
+            // call_started. The lease (team.reservation_lease_secs,
+            // stamped at insert) bounds how long a merely-reserved
+            // hold may pin the budget when its owner is suspended
+            // or hung between reserving and calling: no provider
+            // bytes were sent for a 'reserved' row, and the owner's
+            // later call_started transition is a compare-and-swap
+            // on status='reserved', so a released owner can never
+            // proceed to call. call_started/unknown rows are never
+            // touched here. Legacy rows without a stamped lease
+            // fall back to the default lease from creation.
+            {
+                let now = effective_now(&tx);
+                let mut stmt = tx
+                    .prepare(
+                        "SELECT r.id, r.agent, COALESCE(s.task_id,'') FROM reservations r \
+                         LEFT JOIN steps s ON s.step_key=r.step_key \
+                         WHERE r.status='reserved' \
+                         AND COALESCE(r.lease_expires_ts, r.created_ts + 120) <= ?1 \
+                         AND (?2 = '' OR COALESCE(s.claim_runner,'') <> ?2)",
+                    )
+                    .map_err(|e| format!("reservation lease query failed: {e}"))?;
+                let expired: Vec<(i64, String, String)> = stmt
+                    .query_map(params![now, my_runner.as_deref().unwrap_or("")], |row| {
+                        Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+                    })
+                    .map_err(|e| format!("reservation lease query failed: {e}"))?
+                    .collect::<Result<_, _>>()
+                    .map_err(|e| format!("reservation lease row failed: {e}"))?;
+                drop(stmt);
+                for (id, agent, task_id) in expired {
+                    let changed = tx
+                        .execute(
+                            "UPDATE reservations SET status='released', settled_ts=?1 \
+                             WHERE id=?2 AND status='reserved'",
+                            params![now, id],
+                        )
+                        .map_err(|e| format!("reservation lease release failed: {e}"))?;
+                    if changed == 1 {
+                        audit_tx(
+                            &tx,
+                            &AuditEvent {
+                                event: "reservation_lease_expired".to_string(),
+                                team: team.to_string(),
+                                agent,
+                                task_id,
+                                status: "released".to_string(),
+                                task_summary: String::new(),
+                                result_summary: format!(
+                                    "reservation {id} lease expired before call_started; \
+                                     no provider bytes were sent, hold released"
+                                ),
+                                prompt_tokens: 0,
+                                completion_tokens: 0,
+                                cost_micro: None,
+                                action_hash: None,
+                                duration_ms: 0,
+                            },
+                            self.audit_key.as_deref(),
+                        )?;
+                        recovered += 1;
+                    }
+                }
+            }
             // Expire approvals whose window has passed.
             let now = now_unix() as i64;
             let mut stmt = tx
@@ -7047,19 +7881,22 @@ impl Store {
 
     /// Settled/reserved/unknown totals, optionally for one date.
     pub fn budget_totals(&self, date: Option<&str>) -> Result<BudgetTotals, String> {
+        // i128 accumulation with clamping (see scope_sums): huge
+        // settled rows must saturate, never overflow-error status.
         let mut totals = BudgetTotals::default();
+        let mut acc: std::collections::HashMap<String, (i128, i128)> =
+            std::collections::HashMap::new();
         let mut stmt = self
             .conn
             .prepare(
                 "SELECT status,
-                        COALESCE(SUM(CASE WHEN status='settled' THEN settled_tokens
-                                          ELSE reserved_tokens END),0),
-                        COALESCE(SUM(CASE WHEN status='settled' THEN settled_micro
-                                          ELSE reserved_micro END),0)
+                        CASE WHEN status='settled' THEN COALESCE(settled_tokens,0)
+                             ELSE reserved_tokens END,
+                        CASE WHEN status='settled' THEN COALESCE(settled_micro,0)
+                             ELSE reserved_micro END
                  FROM reservations
                  WHERE status IN ('reserved','call_started','settled','unknown')
-                   AND (?1 IS NULL OR date = ?1)
-                 GROUP BY status",
+                   AND (?1 IS NULL OR date = ?1)",
             )
             .map_err(|e| format!("budget totals query failed: {e}"))?;
         let rows = stmt
@@ -7074,22 +7911,28 @@ impl Store {
         for row in rows {
             let (status, tokens, micro) =
                 row.map_err(|e| format!("budget totals row failed: {e}"))?;
+            let entry = acc.entry(status).or_default();
+            entry.0 += tokens.max(0) as i128;
+            entry.1 += micro.max(0) as i128;
+        }
+        let clamp = |v: i128| v.min(i64::MAX as i128) as i64;
+        for (status, (tokens, micro)) in acc {
             match status.as_str() {
                 "settled" => {
-                    totals.settled_tokens = tokens;
-                    totals.settled_micro = micro;
+                    totals.settled_tokens = clamp(tokens);
+                    totals.settled_micro = clamp(micro);
                 }
                 "reserved" => {
-                    totals.reserved_tokens = tokens;
-                    totals.reserved_micro = micro;
+                    totals.reserved_tokens = clamp(tokens);
+                    totals.reserved_micro = clamp(micro);
                 }
                 "call_started" => {
-                    totals.call_started_tokens = tokens;
-                    totals.call_started_micro = micro;
+                    totals.call_started_tokens = clamp(tokens);
+                    totals.call_started_micro = clamp(micro);
                 }
                 "unknown" => {
-                    totals.unknown_tokens = tokens;
-                    totals.unknown_micro = micro;
+                    totals.unknown_tokens = clamp(tokens);
+                    totals.unknown_micro = clamp(micro);
                 }
                 _ => {}
             }
@@ -7326,16 +8169,11 @@ impl Store {
             let now = now_unix() as i64;
             match charged_micro {
                 Some(amount) => {
-                    if amount > reserved_micro {
-                        return Err(format!(
-                            "--charged ${:.6} exceeds the reserved worst case \
-                             ${:.6}; refusing to break the cap invariant. \
-                             Raising the cap does not change this reservation; \
-                             reconcile with the provider statement first.",
-                            amount as f64 / 1e6,
-                            reserved_micro as f64 / 1e6
-                        ));
-                    }
+                    // Actual charge may exceed the reserved worst case
+                    // (provider overrun then timeout): record the true
+                    // amount so future admissions see real spend and
+                    // block; refusing would undercount forever.
+                    let _ = reserved_micro;
                     tx.execute(
                         "UPDATE reservations SET status='settled', settled_tokens=?1, \
                          settled_micro=?2, estimated=1, settled_ts=?3, \
@@ -7982,7 +8820,7 @@ impl Store {
                 .ok_or_else(|| {
                     format!("no pending approval matches \"{selector}\" (see `kancil status`)")
                 })?;
-            if expires_ts <= now_unix() as i64 {
+            if expires_ts <= effective_now(&tx) {
                 tx.execute(
                     "UPDATE approvals SET status='expired', decided_ts=?1 WHERE id=?2",
                     params![now_unix() as i64, id],
@@ -8131,7 +8969,11 @@ pub fn backup(
     // full DB, and jailed file tools must never be able to read it.
     let dir_id = resolve_path_identity(dir);
     let ws_id = resolve_path_identity(&config.workspace_path());
-    if dir_id.starts_with(&ws_id) || ws_id.starts_with(&dir_id) {
+    if dir_id.starts_with(&ws_id)
+        || ws_id.starts_with(&dir_id)
+        || identity_contains(dir, &config.workspace_path())
+        || identity_contains(&config.workspace_path(), dir)
+    {
         return Err(format!(
             "backup dir {} overlaps the workspace {}; refusing (the \
              snapshot contains the full state DB and must stay out of \
@@ -8146,7 +8988,10 @@ pub fn backup(
         ("config", config_path),
     ] {
         let resolved = resolve_path_identity(path);
-        if resolved.starts_with(&dir_id) || dir_id.starts_with(&resolved) {
+        if resolved.starts_with(&dir_id)
+            || dir_id.starts_with(&resolved)
+            || identity_contains(dir, path)
+        {
             return Err(format!(
                 "backup dir {} aliases or contains the live {label} {}; refusing",
                 dir.display(),
@@ -8321,9 +9166,9 @@ pub fn backup(
         // snapshot restore would later reject. Backup must fail
         // here instead of reporting a false success.
         let expected_alg = if pinned_audit_key.is_some() {
-            "hmac-sha256"
+            "hmac-sha256(-v2)"
         } else {
-            "sha256"
+            "sha256(-v2)"
         };
         let mut expected_seq: i64 = 1;
         let mut prev_hash = GENESIS_HASH.to_string();
@@ -8331,7 +9176,8 @@ pub fn backup(
             let entry = row.map_err(|e| format!("backup log generation failed: {e}"))?;
             if entry.seq != expected_seq
                 || entry.prev_hash != prev_hash
-                || entry.hash_alg != expected_alg
+                || (pinned_audit_key.is_some() != is_hmac_alg(&entry.hash_alg))
+                || !is_hmac_alg(&entry.hash_alg) && !is_plain_alg(&entry.hash_alg)
                 || hash_entry(&entry, pinned_audit_key.as_deref()) != entry.hash
             {
                 return Err(format!(
@@ -8550,6 +9396,576 @@ fn check_one_quiescence(state_path: &Path, force: bool) -> Result<(), String> {
         )),
         Err(_) => Ok(()),
     }
+}
+
+/// Paid/completed history captured from the live ledger before a
+/// restore installs a snapshot over it. Restoring must never make
+/// a logical operation that already reached a provider (or a
+/// mutating tool effect that already completed) eligible to run
+/// again, and must not reset budget accounting: the rows below
+/// are merged back into the restored ledger, so replay guards
+/// and money brakes keep seeing them. Only rows the snapshot
+/// does not already carry are inserted.
+#[derive(Default)]
+struct PreservedHistory {
+    reservations: Vec<PreservedReservation>,
+    tasks: Vec<PreservedTask>,
+    steps: Vec<PreservedStep>,
+    intents: Vec<PreservedIntent>,
+    cancelled: Vec<PreservedCancellation>,
+    clock_high_water: i64,
+    /// Live ledger existed but its history could not be read;
+    /// only reachable with --force (explicit acknowledgement).
+    unreadable: bool,
+}
+
+struct PreservedTask {
+    job_key: String,
+    task_id: String,
+    team: String,
+    status: String,
+    finished_ts: i64,
+    total_tokens: i64,
+    cost_micro: i64,
+    result_summary: String,
+}
+
+struct PreservedCancellation {
+    job_key: String,
+    task_id: String,
+    reason: String,
+    operator: String,
+    ts_unix: i64,
+}
+
+struct PreservedReservation {
+    step_key: String,
+    job_key: String,
+    agent: String,
+    agent_identity: String,
+    date: String,
+    reserved_tokens: i64,
+    reserved_micro: i64,
+    settled_tokens: Option<i64>,
+    settled_micro: Option<i64>,
+    estimated: i64,
+    status: String,
+    pid: i64,
+    created_ts: i64,
+    settled_ts: Option<i64>,
+    lease_expires_ts: Option<i64>,
+    call_started_ts: Option<i64>,
+}
+
+struct PreservedStep {
+    step_key: String,
+    job_key: String,
+    task_id: String,
+    agent: String,
+    status: String,
+    pid: i64,
+    output: String,
+    total_tokens: i64,
+    cost_micro: Option<i64>,
+    updated_ts: i64,
+    tool_turn_json: String,
+}
+
+struct PreservedIntent {
+    job_key: String,
+    task_id: String,
+    agent: String,
+    tool: String,
+    target: String,
+    action_hash: String,
+    precondition: String,
+    status: String,
+    detail: String,
+    created_ts: i64,
+    finished_ts: Option<i64>,
+    pid: Option<i64>,
+    step_key: String,
+    effect_key: String,
+}
+
+fn ledger_has_column(conn: &Connection, table: &str, column: &str) -> bool {
+    let Ok(mut stmt) = conn.prepare(&format!("PRAGMA table_info({table})")) else {
+        return false;
+    };
+    let Ok(rows) = stmt.query_map([], |row| row.get::<_, String>(1)) else {
+        return false;
+    };
+    let names: Vec<String> = rows.filter_map(|r| r.ok()).collect();
+    names.iter().any(|name| name == column)
+}
+
+/// Read the paid/completed history of the live ledger at
+/// `state_path`. A missing/empty ledger has no history to lose.
+/// An unreadable non-empty ledger refuses the restore unless
+/// --force explicitly acknowledges that its history may be lost.
+fn capture_preserved_history(state_path: &Path, force: bool) -> Result<PreservedHistory, String> {
+    let empty = match std::fs::metadata(state_path) {
+        Ok(meta) => meta.len() == 0,
+        Err(_) => true,
+    };
+    if empty {
+        return Ok(PreservedHistory::default());
+    }
+    let read = |conn: &Connection| -> Result<PreservedHistory, String> {
+        let mut history = PreservedHistory::default();
+        let identity_expr = if ledger_has_column(conn, "reservations", "agent_identity") {
+            "agent_identity"
+        } else {
+            "''"
+        };
+        let lease_expr = if ledger_has_column(conn, "reservations", "lease_expires_ts") {
+            "lease_expires_ts"
+        } else {
+            "NULL"
+        };
+        let started_expr = if ledger_has_column(conn, "reservations", "call_started_ts") {
+            "call_started_ts"
+        } else {
+            "NULL"
+        };
+        {
+            let mut stmt = conn
+                .prepare(&format!(
+                    "SELECT step_key, job_key, agent, {identity_expr}, date, \
+                     reserved_tokens, reserved_micro, settled_tokens, settled_micro, \
+                     estimated, status, pid, created_ts, settled_ts, {lease_expr}, \
+                     {started_expr} FROM reservations \
+                     WHERE status IN ('settled','call_started','unknown')"
+                ))
+                .map_err(|e| format!("paid-call history read failed: {e}"))?;
+            let rows = stmt
+                .query_map([], |row| {
+                    Ok(PreservedReservation {
+                        step_key: row.get(0)?,
+                        job_key: row.get(1)?,
+                        agent: row.get(2)?,
+                        agent_identity: row.get(3)?,
+                        date: row.get(4)?,
+                        reserved_tokens: row.get(5)?,
+                        reserved_micro: row.get(6)?,
+                        settled_tokens: row.get(7)?,
+                        settled_micro: row.get(8)?,
+                        estimated: row.get(9)?,
+                        status: row.get(10)?,
+                        pid: row.get(11)?,
+                        created_ts: row.get(12)?,
+                        settled_ts: row.get(13)?,
+                        lease_expires_ts: row.get(14)?,
+                        call_started_ts: row.get(15)?,
+                    })
+                })
+                .map_err(|e| format!("paid-call history read failed: {e}"))?;
+            for row in rows {
+                history
+                    .reservations
+                    .push(row.map_err(|e| format!("paid-call history read failed: {e}"))?);
+            }
+        }
+        {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT job_key, task_id, team, status, finished_ts, \
+                     total_tokens, cost_micro, result_summary FROM tasks \
+                     WHERE status='completed'",
+                )
+                .map_err(|e| format!("completed-task history read failed: {e}"))?;
+            let rows = stmt
+                .query_map([], |row| {
+                    Ok(PreservedTask {
+                        job_key: row.get(0)?,
+                        task_id: row.get(1)?,
+                        team: row.get(2)?,
+                        status: row.get(3)?,
+                        finished_ts: row.get(4)?,
+                        total_tokens: row.get(5)?,
+                        cost_micro: row.get(6)?,
+                        result_summary: row.get(7)?,
+                    })
+                })
+                .map_err(|e| format!("completed-task history read failed: {e}"))?;
+            for row in rows {
+                history
+                    .tasks
+                    .push(row.map_err(|e| format!("completed-task history read failed: {e}"))?);
+            }
+        }
+        {
+            let cursor_expr = if ledger_has_column(conn, "steps", "tool_turn_json") {
+                "tool_turn_json"
+            } else {
+                "''"
+            };
+            let mut stmt = conn
+                .prepare(&format!(
+                    "SELECT step_key, job_key, task_id, agent, status, pid, output, \
+                     total_tokens, cost_micro, updated_ts, {cursor_expr} FROM steps \
+                     WHERE status IN ('completed','unknown')"
+                ))
+                .map_err(|e| format!("step history read failed: {e}"))?;
+            let rows = stmt
+                .query_map([], |row| {
+                    Ok(PreservedStep {
+                        step_key: row.get(0)?,
+                        job_key: row.get(1)?,
+                        task_id: row.get(2)?,
+                        agent: row.get(3)?,
+                        status: row.get(4)?,
+                        pid: row.get(5)?,
+                        output: row.get(6)?,
+                        total_tokens: row.get(7)?,
+                        cost_micro: row.get(8)?,
+                        updated_ts: row.get(9)?,
+                        tool_turn_json: row.get(10)?,
+                    })
+                })
+                .map_err(|e| format!("step history read failed: {e}"))?;
+            for row in rows {
+                history
+                    .steps
+                    .push(row.map_err(|e| format!("step history read failed: {e}"))?);
+            }
+        }
+        {
+            let pid_expr = if ledger_has_column(conn, "tool_intents", "pid") {
+                "pid"
+            } else {
+                "NULL"
+            };
+            let step_expr = if ledger_has_column(conn, "tool_intents", "step_key") {
+                "step_key"
+            } else {
+                "''"
+            };
+            let effect_expr = if ledger_has_column(conn, "tool_intents", "effect_key") {
+                "effect_key"
+            } else {
+                "''"
+            };
+            let mut stmt = conn
+                .prepare(&format!(
+                    "SELECT job_key, task_id, agent, tool, target, action_hash, \
+                     precondition, status, detail, created_ts, finished_ts, \
+                     {pid_expr}, {step_expr}, {effect_expr} FROM tool_intents \
+                     WHERE status IN ('completed','unknown')"
+                ))
+                .map_err(|e| format!("tool-effect history read failed: {e}"))?;
+            let rows = stmt
+                .query_map([], |row| {
+                    Ok(PreservedIntent {
+                        job_key: row.get(0)?,
+                        task_id: row.get(1)?,
+                        agent: row.get(2)?,
+                        tool: row.get(3)?,
+                        target: row.get(4)?,
+                        action_hash: row.get(5)?,
+                        precondition: row.get(6)?,
+                        status: row.get(7)?,
+                        detail: row.get(8)?,
+                        created_ts: row.get(9)?,
+                        finished_ts: row.get(10)?,
+                        pid: row.get(11)?,
+                        step_key: row.get(12)?,
+                        effect_key: row.get(13)?,
+                    })
+                })
+                .map_err(|e| format!("tool-effect history read failed: {e}"))?;
+            for row in rows {
+                history
+                    .intents
+                    .push(row.map_err(|e| format!("tool-effect history read failed: {e}"))?);
+            }
+        }
+        {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT job_key, task_id, reason, operator, ts_unix \
+                     FROM cancelled_tasks",
+                )
+                .map_err(|e| format!("cancellation history read failed: {e}"))?;
+            let rows = stmt
+                .query_map([], |row| {
+                    Ok(PreservedCancellation {
+                        job_key: row.get(0)?,
+                        task_id: row.get(1)?,
+                        reason: row.get(2)?,
+                        operator: row.get(3)?,
+                        ts_unix: row.get(4)?,
+                    })
+                })
+                .map_err(|e| format!("cancellation history read failed: {e}"))?;
+            for row in rows {
+                history
+                    .cancelled
+                    .push(row.map_err(|e| format!("cancellation history read failed: {e}"))?);
+            }
+        }
+        history.clock_high_water = conn
+            .query_row(
+                "SELECT CAST(value AS INTEGER) FROM meta \
+                 WHERE key='clock_high_water'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap_or(0);
+        Ok(history)
+    };
+    let result =
+        Connection::open_with_flags(state_path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .map_err(|e| format!("cannot open live ledger: {e}"))
+            .and_then(|conn| read(&conn));
+    match result {
+        Ok(history) => Ok(history),
+        Err(_e) if force => Ok(PreservedHistory {
+            unreadable: true,
+            ..PreservedHistory::default()
+        }),
+        Err(e) => Err(format!(
+            "cannot read paid-call history of live state {} ({e}); refusing restore \
+             without --force, because installing the snapshot could erase that history \
+             and admit a replayed paid call (--force explicitly acknowledges the loss \
+             and the need to reconcile)",
+            state_path.display()
+        )),
+    }
+}
+
+/// Merge captured live history into the restored ledger inside
+/// the restore transaction. Returns how many rows were carried
+/// over that the snapshot did not already have.
+fn merge_preserved_history(tx: &Transaction, history: &PreservedHistory) -> Result<usize, String> {
+    let mut carried = 0usize;
+    for r in &history.reservations {
+        let present: i64 = tx
+            .query_row(
+                "SELECT COUNT(*) FROM reservations WHERE step_key=?1 AND job_key=?2 \
+                 AND agent=?3 AND agent_identity=?4 AND date=?5 \
+                 AND reserved_tokens=?6 AND reserved_micro=?7 \
+                 AND settled_tokens IS ?8 AND settled_micro IS ?9 \
+                 AND status=?10 AND created_ts=?11 AND settled_ts IS ?12",
+                params![
+                    r.step_key,
+                    r.job_key,
+                    r.agent,
+                    r.agent_identity,
+                    r.date,
+                    r.reserved_tokens,
+                    r.reserved_micro,
+                    r.settled_tokens,
+                    r.settled_micro,
+                    r.status,
+                    r.created_ts,
+                    r.settled_ts
+                ],
+                |row| row.get(0),
+            )
+            .map_err(|e| format!("restore history merge failed: {e}"))?;
+        // Identical tuples can legitimately repeat (same step
+        // charged twice in one second); carry over only the
+        // excess over what the snapshot already holds, counted
+        // as rows are inserted.
+        let captured_same = history
+            .reservations
+            .iter()
+            .take_while(|other| !std::ptr::eq(*other, r))
+            .filter(|other| {
+                other.step_key == r.step_key
+                    && other.job_key == r.job_key
+                    && other.agent == r.agent
+                    && other.agent_identity == r.agent_identity
+                    && other.date == r.date
+                    && other.reserved_tokens == r.reserved_tokens
+                    && other.reserved_micro == r.reserved_micro
+                    && other.settled_tokens == r.settled_tokens
+                    && other.settled_micro == r.settled_micro
+                    && other.status == r.status
+                    && other.created_ts == r.created_ts
+                    && other.settled_ts == r.settled_ts
+            })
+            .count() as i64;
+        if present > captured_same {
+            continue;
+        }
+        tx.execute(
+            "INSERT INTO reservations (step_key, job_key, agent, agent_identity, \
+             date, reserved_tokens, reserved_micro, settled_tokens, settled_micro, \
+             estimated, status, pid, created_ts, settled_ts, lease_expires_ts, \
+             call_started_ts) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16)",
+            params![
+                r.step_key,
+                r.job_key,
+                r.agent,
+                r.agent_identity,
+                r.date,
+                r.reserved_tokens,
+                r.reserved_micro,
+                r.settled_tokens,
+                r.settled_micro,
+                r.estimated,
+                r.status,
+                r.pid,
+                r.created_ts,
+                r.settled_ts,
+                r.lease_expires_ts,
+                r.call_started_ts
+            ],
+        )
+        .map_err(|e| format!("restore history merge failed: {e}"))?;
+        carried += 1;
+    }
+    for task in &history.tasks {
+        carried += tx
+            .execute(
+                "INSERT OR IGNORE INTO tasks (job_key, task_id, team, status, \
+                 finished_ts, total_tokens, cost_micro, result_summary) \
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
+                params![
+                    task.job_key,
+                    task.task_id,
+                    task.team,
+                    task.status,
+                    task.finished_ts,
+                    task.total_tokens,
+                    task.cost_micro,
+                    task.result_summary
+                ],
+            )
+            .map_err(|e| format!("restore history merge failed: {e}"))?;
+    }
+    for s in &history.steps {
+        // A completed/unknown live step replaces a weaker snapshot
+        // row for the same step; an equally strong snapshot row
+        // is kept as-is.
+        let existing: Option<String> = tx
+            .query_row(
+                "SELECT status FROM steps WHERE step_key=?1",
+                params![s.step_key],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|e| format!("restore history merge failed: {e}"))?;
+        match existing.as_deref() {
+            Some("completed") | Some("unknown") => continue,
+            _ => {}
+        }
+        tx.execute(
+            "INSERT INTO steps (step_key, job_key, task_id, agent, status, pid, \
+             output, total_tokens, cost_micro, updated_ts, tool_turn_json, \
+             claim_runner) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,'') \
+             ON CONFLICT(step_key) DO UPDATE SET job_key=?2, task_id=?3, agent=?4, \
+             status=?5, pid=?6, output=?7, total_tokens=?8, cost_micro=?9, \
+             updated_ts=?10, tool_turn_json=?11, claim_runner=''",
+            params![
+                s.step_key,
+                s.job_key,
+                s.task_id,
+                s.agent,
+                s.status,
+                s.pid,
+                s.output,
+                s.total_tokens,
+                s.cost_micro,
+                s.updated_ts,
+                s.tool_turn_json
+            ],
+        )
+        .map_err(|e| format!("restore history merge failed: {e}"))?;
+        carried += 1;
+    }
+    for i in &history.intents {
+        let present: i64 = tx
+            .query_row(
+                "SELECT COUNT(*) FROM tool_intents WHERE job_key=?1 AND tool=?2 \
+                 AND target=?3 AND action_hash=?4 AND status=?5 AND created_ts=?6 \
+                 AND effect_key=?7",
+                params![
+                    i.job_key,
+                    i.tool,
+                    i.target,
+                    i.action_hash,
+                    i.status,
+                    i.created_ts,
+                    i.effect_key
+                ],
+                |row| row.get(0),
+            )
+            .map_err(|e| format!("restore history merge failed: {e}"))?;
+        // Same excess-over-snapshot counting as reservations:
+        // identical intents can legitimately repeat.
+        let captured_same = history
+            .intents
+            .iter()
+            .take_while(|other| !std::ptr::eq(*other, i))
+            .filter(|other| {
+                other.job_key == i.job_key
+                    && other.tool == i.tool
+                    && other.target == i.target
+                    && other.action_hash == i.action_hash
+                    && other.status == i.status
+                    && other.created_ts == i.created_ts
+                    && other.effect_key == i.effect_key
+            })
+            .count() as i64;
+        if present > captured_same {
+            continue;
+        }
+        tx.execute(
+            "INSERT INTO tool_intents (job_key, task_id, agent, tool, target, \
+             action_hash, precondition, status, detail, created_ts, finished_ts, \
+             pid, step_key, effect_key, claim_runner) \
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,'')",
+            params![
+                i.job_key,
+                i.task_id,
+                i.agent,
+                i.tool,
+                i.target,
+                i.action_hash,
+                i.precondition,
+                i.status,
+                i.detail,
+                i.created_ts,
+                i.finished_ts,
+                i.pid,
+                i.step_key,
+                i.effect_key
+            ],
+        )
+        .map_err(|e| format!("restore history merge failed: {e}"))?;
+        carried += 1;
+    }
+    for cancelled in &history.cancelled {
+        carried += tx
+            .execute(
+                "INSERT OR IGNORE INTO cancelled_tasks \
+                 (job_key, task_id, reason, operator, ts_unix) VALUES (?1,?2,?3,?4,?5)",
+                params![
+                    cancelled.job_key,
+                    cancelled.task_id,
+                    cancelled.reason,
+                    cancelled.operator,
+                    cancelled.ts_unix
+                ],
+            )
+            .map_err(|e| format!("restore history merge failed: {e}"))?;
+    }
+    if history.clock_high_water > 0 {
+        // The clock high-water mark never rolls back either: an
+        // approval that had expired before the restore must not
+        // become live again in the restored ledger.
+        tx.execute(
+            "INSERT INTO meta(key,value) VALUES('clock_high_water',?1) \
+             ON CONFLICT(key) DO UPDATE SET \
+             value=MAX(CAST(value AS INTEGER),?1)",
+            params![history.clock_high_water],
+        )
+        .map_err(|e| format!("restore history merge failed: {e}"))?;
+    }
+    Ok(carried)
 }
 
 /// Restore with additional state DBs to fence for the duration
@@ -9187,10 +10603,43 @@ pub fn restore_fenced(
         cleanup_staged(&[&staged_db, &staged_log, &staged_config]);
         return Err(refuse(e));
     }
+    // Capture the live ledger's paid/completed history before it
+    // is replaced: it is merged back after install so a restore
+    // can never erase the record of a paid call or a completed
+    // effect and admit a replay. Unreadable history refuses
+    // without --force.
+    let preserved = match capture_preserved_history(state_path, force) {
+        Ok(history) => history,
+        Err(e) => {
+            cleanup_staged(&[&staged_db, &staged_log, &staged_config]);
+            return Err(refuse(e));
+        }
+    };
     // Renames under the journal created before staging. A crash
     // mid-install leaves the journal; Store::open refuses effects
     // until restore is re-run.
-    let install = |staged: &Path, target: &Path| -> Result<(), String> {
+    let install = |staged: &Path, target: &Path, name: &str| -> Result<(), String> {
+        // Re-verify the staged bytes immediately before rename: a
+        // swap after validation (symlink or replacement file) must
+        // never install unvalidated content.
+        let meta = std::fs::symlink_metadata(staged)
+            .map_err(|e| format!("restore staged {name} vanished before install: {e}"))?;
+        if !meta.file_type().is_file() {
+            return Err(format!(
+                "restore staged {name} is no longer a regular file; refusing install"
+            ));
+        }
+        let entry = manifest
+            .files
+            .iter()
+            .find(|f| f.name == name)
+            .expect("validated above");
+        let (sha, bytes) = sha256_file(staged)?;
+        if sha != entry.sha256 || bytes != entry.bytes {
+            return Err(format!(
+                "restore staged {name} changed after validation; refusing install"
+            ));
+        }
         std::fs::rename(staged, target).map_err(|e| {
             format!(
                 "restore install of {} failed: {e} (journal {} remains; re-run restore)",
@@ -9200,7 +10649,7 @@ pub fn restore_fenced(
         })?;
         sync_parent_dir(target)
     };
-    install(&staged_db, state_path)?;
+    install(&staged_db, state_path, "state.db")?;
     // Stale sidecars beside a restored DB would corrupt the picture;
     // deletion failure is fatal (journal remains for re-run).
     for suffix in ["-wal", "-shm"] {
@@ -9217,9 +10666,9 @@ pub fn restore_fenced(
         }
     }
     chmod_0600_checked(state_path)?;
-    install(&staged_log, log_path)?;
+    install(&staged_log, log_path, "log.jsonl")?;
     chmod_0600_checked(log_path)?;
-    install(&staged_config, config_path)?;
+    install(&staged_config, config_path, "kancil.toml")?;
     // Invalidate approvals from the snapshot and audit the restore.
     {
         let config_text = std::fs::read_to_string(config_path)
@@ -9247,6 +10696,23 @@ pub fn restore_fenced(
                     params![now_unix() as i64],
                 )
                 .map_err(|e| format!("approval invalidation failed: {e}"))?;
+            // Carry the live ledger's paid/completed history over
+            // the snapshot in the same transaction: replay guards
+            // and budget brakes must keep seeing post-snapshot
+            // paid calls and completed effects.
+            let carried = merge_preserved_history(&tx, &preserved)?;
+            let history_note = if preserved.unreadable {
+                "live paid-call history was unreadable and --force acknowledged \
+                 its possible loss; reconcile post-snapshot charges/effects \
+                 before resuming"
+                    .to_string()
+            } else {
+                format!(
+                    "{carried} post-snapshot paid/completed history row(s) \
+                     carried over the snapshot so no paid call or completed \
+                     effect can replay"
+                )
+            };
             tx.execute(
                 "INSERT INTO operator_actions (ts_unix, operator, action, detail) \
                  VALUES (?1, ?2, 'restore', ?3)",
@@ -9254,7 +10720,8 @@ pub fn restore_fenced(
                     now_unix() as i64,
                     current_username(),
                     format!(
-                        "restored backup {} audit_seq {}; {changed} approval(s) invalidated",
+                        "restored backup {} audit_seq {}; {changed} approval(s) \
+                         invalidated; {history_note}",
                         dir.display(),
                         manifest.audit_seq
                     )
@@ -9272,8 +10739,7 @@ pub fn restore_fenced(
                     task_summary: String::new(),
                     result_summary: format!(
                         "restored backup to audit seq {}; {changed} pending/approved \
-                         approval(s) invalidated; ledger rolled back to snapshot, \
-                         post-snapshot charges/effects need operator reconciliation",
+                         approval(s) invalidated; {history_note}",
                         manifest.audit_seq
                     ),
                     prompt_tokens: 0,
@@ -9736,6 +11202,29 @@ fn hostname_is_local_or_internal(host: &str) -> Option<&'static str> {
     }
     if host == "broadcasthost" {
         return Some("a broadcast host name");
+    }
+    if host.split('.').any(|label| label.is_empty()) {
+        return Some("a hostname with an empty label");
+    }
+    for suffix in [
+        ".lan",
+        ".home",
+        ".corp",
+        ".cluster",
+        ".onion",
+        ".sslip.io",
+        ".nip.io",
+    ] {
+        if host.ends_with(suffix) {
+            return Some("a local/wildcard-DNS name");
+        }
+    }
+    if host == "lvh.me"
+        || host.ends_with(".lvh.me")
+        || host == "localtest.me"
+        || host.ends_with(".localtest.me")
+    {
+        return Some("a wildcard-DNS loopback name");
     }
     if !host.contains('.') {
         return Some("a single-label (intranet-style) hostname");
@@ -10576,6 +12065,13 @@ fn call_openai_compatible(
     // error bodies, transport errors, and the response content,
     // and a tool call echoing any of them is refused.
     let mut secret_values: Vec<String> = vec![api_key.clone()];
+    if let Some(config) = config {
+        for secret in configured_secrets(config, None) {
+            if !secret_values.contains(&secret) {
+                secret_values.push(secret);
+            }
+        }
+    }
     for secret in plan.secrets() {
         if !secret_values.contains(&secret) {
             secret_values.push(secret);
@@ -11094,6 +12590,11 @@ pub fn provider_check(config: &Config, agent: &Agent) -> Vec<String> {
             secret_values.push(secret);
         }
     }
+    for secret in configured_secrets(config, None) {
+        if !secret_values.contains(&secret) {
+            secret_values.push(secret);
+        }
+    }
     match http
         .get(&url)
         .set("Authorization", &format!("Bearer {api_key}"))
@@ -11211,17 +12712,36 @@ fn scope_sums(
     filter_sql: &str,
     filter_params: &[&dyn rusqlite::ToSql],
 ) -> Result<(i64, i64), String> {
+    // Accumulate in i128 and clamp: SQLite SUM() raises integer
+    // overflow on huge settled rows, which would roll back a
+    // recorded settlement and poison every later admission.
+    // Negative row contributions (tampered/restored ledger) are
+    // clamped to zero so they can never offset real spend.
     let sql = format!(
-        "SELECT COALESCE(SUM(CASE WHEN status='settled' THEN settled_tokens \
-                              ELSE reserved_tokens END),0), \
-                COALESCE(SUM(CASE WHEN status='settled' THEN settled_micro \
-                              ELSE reserved_micro END),0) \
+        "SELECT CASE WHEN status='settled' THEN COALESCE(settled_tokens,0) \
+                      ELSE reserved_tokens END, \
+                CASE WHEN status='settled' THEN COALESCE(settled_micro,0) \
+                      ELSE reserved_micro END \
          FROM reservations WHERE status IN ('reserved','call_started','settled','unknown') {filter_sql}"
     );
-    tx.query_row(&sql, filter_params, |row| {
-        Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?))
-    })
-    .map_err(|e| format!("budget scope query failed: {e}"))
+    let mut stmt = tx
+        .prepare(&sql)
+        .map_err(|e| format!("budget scope query failed: {e}"))?;
+    let rows = stmt
+        .query_map(filter_params, |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?))
+        })
+        .map_err(|e| format!("budget scope query failed: {e}"))?;
+    let (mut tokens, mut micro) = (0i128, 0i128);
+    for row in rows {
+        let (t, m) = row.map_err(|e| format!("budget scope query failed: {e}"))?;
+        tokens += (t.max(0)) as i128;
+        micro += (m.max(0)) as i128;
+    }
+    Ok((
+        tokens.min(i64::MAX as i128) as i64,
+        micro.min(i64::MAX as i128) as i64,
+    ))
 }
 
 fn cap_scopes(
@@ -11240,7 +12760,48 @@ fn cap_scopes(
         used_tokens: t,
         used_micro: m,
     });
-    let (t, m) = scope_sums(tx, "AND agent=?1 AND date=?2", &[&agent.name, &today])?;
+    // Per-agent daily accounting keys on the rename-stable agent
+    // identity, never the display name: renaming an agent must
+    // not reset its daily money/token brake. Rows recorded
+    // before the identity column existed carry an empty identity
+    // and are mapped by their recorded name; a legacy row whose
+    // name matches no configured agent cannot be mapped safely
+    // (it may be this agent before a rename), so when a per-day
+    // cap is at stake the reservation is refused instead of
+    // silently undercounting.
+    let identity = agent_identity(agent);
+    if agent.max_tokens_per_day.is_some() || agent.max_cost_usd_per_day.is_some() {
+        let names: Vec<&str> = config.agents.iter().map(|a| a.name.as_str()).collect();
+        let mut stmt = tx
+            .prepare(
+                "SELECT DISTINCT agent FROM reservations \
+                 WHERE date=?1 AND (agent_identity='' OR agent_identity IS NULL) \
+                   AND status IN ('reserved','call_started','settled','unknown')",
+            )
+            .map_err(|e| format!("legacy reservation check failed: {e}"))?;
+        let legacy_names: Vec<String> = stmt
+            .query_map(params![today], |row| row.get(0))
+            .map_err(|e| format!("legacy reservation check failed: {e}"))?
+            .collect::<Result<_, _>>()
+            .map_err(|e| format!("legacy reservation check failed: {e}"))?;
+        drop(stmt);
+        if let Some(unmapped) = legacy_names.iter().find(|n| !names.contains(&n.as_str())) {
+            return Err(format!(
+                "today's reservations include legacy rows for agent {unmapped:?} with no \
+                 stable identity and no configured agent of that name; refusing to reserve \
+                 because the per-agent daily cap for {} cannot be accounted safely \
+                 (rename/removal must not reset the brake) — reconcile the ledger or \
+                 restore the agent name for today",
+                agent.name
+            ));
+        }
+    }
+    let (t, m) = scope_sums(
+        tx,
+        "AND date=?1 AND (agent_identity=?2 \
+         OR ((agent_identity='' OR agent_identity IS NULL) AND agent=?3))",
+        &[&today, &identity, &agent.name],
+    )?;
     scopes.push(CapScope {
         label: format!("agent {} per-day", agent.name),
         token_cap: agent.max_tokens_per_day.map(cap_i64),
@@ -11294,6 +12855,38 @@ fn cap_violation(scopes: &[CapScope], add_tokens: i64, add_micro: i64) -> Option
         }
     }
     None
+}
+
+/// Persistent budget halt re-derived at reuse/resume: a step whose
+/// provider report settled over its reservation (or whose scopes
+/// are now over cap) must not report success or execute tool
+/// effects on rerun merely because the halt was in-memory.
+fn persistent_budget_block(
+    tx: &Transaction,
+    config: &Config,
+    agent: &Agent,
+    jkey: &str,
+    skey: &str,
+) -> Result<Option<String>, String> {
+    let over_reserve: i64 = tx
+        .query_row(
+            "SELECT COUNT(*) FROM reservations WHERE step_key=?1 \
+             AND status='settled' AND (COALESCE(settled_tokens,0) > reserved_tokens \
+             OR COALESCE(settled_micro,0) > reserved_micro)",
+            params![skey],
+            |row| row.get(0),
+        )
+        .map_err(|e| format!("over-reservation check failed: {e}"))?;
+    if over_reserve > 0 {
+        return Ok(Some(
+            "provider report previously settled over the reserved worst case; \
+             budget halt persists until the operator reconciles or deliberately \
+             uses --force-rerun"
+                .to_string(),
+        ));
+    }
+    let scopes = cap_scopes(config, agent, jkey, &config.budget_date(), tx)?;
+    Ok(cap_violation(&scopes, 0, 0))
 }
 
 enum StepGate {
@@ -11388,6 +12981,46 @@ pub fn resolve_path_identity(path: &Path) -> PathBuf {
     abs
 }
 
+/// (device, inode) identity of an existing path, following symlinks.
+/// A bind mount preserves the source directory's identity, so this
+/// sees through mount aliases that canonical paths cannot.
+#[cfg(unix)]
+fn path_identity(path: &Path) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::metadata(path).ok().map(|m| (m.dev(), m.ino()))
+}
+
+#[cfg(not(unix))]
+fn path_identity(_path: &Path) -> Option<(u64, u64)> {
+    None
+}
+
+/// True when `container` is `path` itself or one of its ancestors
+/// BY IDENTITY: some ancestor of `path` (or `path` itself) has the
+/// same (device, inode) as `container`. Catches a workspace that is
+/// a bind mount of a directory containing protected files, where
+/// canonical-path prefix checks see unrelated strings.
+pub fn identity_contains(container: &Path, path: &Path) -> bool {
+    let Some(want) = path_identity(container) else {
+        return false;
+    };
+    let abs = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .unwrap_or_else(|_| PathBuf::from("."))
+            .join(path)
+    };
+    let mut cur: Option<&Path> = Some(abs.as_path());
+    while let Some(p) = cur {
+        if path_identity(p) == Some(want) {
+            return true;
+        }
+        cur = p.parent();
+    }
+    false
+}
+
 /// Refuse a workspace that overlaps protected files: the jail must
 /// never be able to name the state DB (or its WAL/SHM sidecars), the
 /// audit log, or any configured secret file.
@@ -11433,7 +13066,7 @@ fn check_workspace_separation(
     }
     for (label, path) in &protected {
         let resolved = resolve_path_identity(path);
-        if resolved.starts_with(&ws) {
+        if resolved.starts_with(&ws) || identity_contains(&workspace, path) {
             return Err(format!(
                 "workspace {} contains the {label} {}; refusing to start \
                  (the file jail must never reach state, audit, config, or secrets)",
@@ -11594,12 +13227,17 @@ fn approve_tool_action(
     progress: &mut dyn FnMut(&str),
 ) -> Result<Result<i64, i64>, String> {
     let hash_short = action_hash_short(action_hash);
+    // Expiry below is judged on effective_now (wall clock floored
+    // by the persisted high-water mark), never raw wall time, at
+    // lookup, consumption, and the last check before the effect:
+    // a clock rollback must not revive an expired approval.
     // Consume a recorded approval for this exact hash, exactly once.
     // The precondition is part of the hash, so a changed target produces
     // a different hash and this lookup simply does not match.
     let approved = {
         let tx = begin_runner_tx(&mut store.conn, &store.runner_token)?;
-        let now = now_unix() as i64;
+        bump_clock_high_water(&tx);
+        let now = effective_now(&tx);
         let approved_id: Option<i64> = tx
             .query_row(
                 "SELECT id FROM approvals WHERE action_hash=?1 AND status='approved' \
@@ -11620,7 +13258,8 @@ fn approve_tool_action(
     // Create (or reuse) a pending approval for the operator.
     let approval_id = {
         let tx = begin_runner_tx(&mut store.conn, &store.runner_token)?;
-        let now = now_unix() as i64;
+        bump_clock_high_water(&tx);
+        let now = effective_now(&tx);
         let existing: Option<i64> = tx
             .query_row(
                 "SELECT id FROM approvals WHERE action_hash=?1 AND status='pending' \
@@ -11699,7 +13338,7 @@ fn approve_tool_action(
                     "UPDATE approvals SET status='approved', decided_ts=?1, \
                      operator_uid=?2 \
                      WHERE id=?3 AND status='pending' AND expires_ts > ?1",
-                    params![now_unix() as i64, current_uid() as i64, approval_id],
+                    params![effective_now(&tx), current_uid() as i64, approval_id],
                 )
                 .map_err(|e| format!("approval consume failed: {e}"))?;
             if changed != 1 {
@@ -12563,7 +14202,7 @@ policy=file_write_requires_approval:{}",
                 .execute(
                     "UPDATE approvals SET status='used',consumed_by_uid=?1 WHERE id=?2 \
                  AND action_hash=?3 AND status='approved' AND expires_ts>?4",
-                    params![current_uid() as i64, id, action_hash, now_unix() as i64],
+                    params![current_uid() as i64, id, action_hash, effective_now(&tx)],
                 )
                 .map_err(|e| format!("approval consume failed: {e}"))?;
             if changed != 1 {
@@ -12652,6 +14291,30 @@ policy=file_write_requires_approval:{}",
         store.runner_token.as_ref().ok_or("missing runner token")?,
     )?;
     ensure_step_owned(&store.conn, skey, &owner)?;
+    if let Some(id) = approval_to_consume {
+        let live: bool = store
+            .conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM approvals WHERE id=?1 AND expires_ts > ?2)",
+                params![id, effective_now(&store.conn)],
+                |r| r.get(0),
+            )
+            .map_err(|e| format!("tool approval liveness lookup failed: {e}"))?;
+        if !live {
+            let tx = begin_runner_tx(&mut store.conn, &store.runner_token)?;
+            tx.execute(
+                "UPDATE tool_intents SET status='failed',                  detail='approval expired before effect', finished_ts=?1 WHERE id=?2",
+                params![now_unix() as i64, intent_id],
+            )
+            .map_err(|e| format!("tool intent update failed: {e}"))?;
+            tx.commit()
+                .map_err(|e| format!("tool outcome commit failed: {e}"))?;
+            return Ok(ToolOutcome::Result(
+                "error: tool approval expired before the effect; execution refused,                  fresh approval required"
+                    .to_string(),
+            ));
+        }
+    }
     let result: Result<String, String> = match call.name.as_str() {
         "file_list" => jail.list(&path).map(|(entries, truncated)| {
             let mut out = entries
@@ -12915,7 +14578,16 @@ fn renew_runner(conn: &Connection, token: &RunnerToken) -> Result<(), String> {
 }
 
 impl RunnerHeartbeat {
-    fn spawn(state_path: &Path, token: &RunnerToken) -> Self {
+    fn spawn(state_path: &Path, token: &RunnerToken, stall_limit: Duration) -> Self {
+        Self::spawn_with_interval(state_path, token, stall_limit, Duration::from_secs(2))
+    }
+
+    fn spawn_with_interval(
+        state_path: &Path,
+        token: &RunnerToken,
+        stall_limit: Duration,
+        interval: Duration,
+    ) -> Self {
         let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let flag = stop.clone();
         let path = state_path.to_path_buf();
@@ -12931,7 +14603,7 @@ impl RunnerHeartbeat {
                 // us, so a finished run exits at once instead of
                 // waiting out a 2 s sleep. Spurious wakeups only
                 // re-park for the remainder of the interval.
-                let mut next = Instant::now() + Duration::from_secs(2);
+                let mut next = Instant::now() + interval;
                 while !flag.load(std::sync::atomic::Ordering::SeqCst) {
                     let wait = next.saturating_duration_since(Instant::now());
                     if !wait.is_zero() {
@@ -12943,8 +14615,36 @@ impl RunnerHeartbeat {
                     if Instant::now() < next {
                         continue;
                     }
-                    renew_runner(&conn, &token_owned)?;
-                    next = Instant::now() + Duration::from_secs(2);
+                    // No progress, no renewal: a hung main thread
+                    // must not keep its lease (and its holds) alive
+                    // forever. Renewal resumes if progress ticks
+                    // again before the lease lapses; after it
+                    // lapses renew_runner refuses resurrection and
+                    // the failure latches, fencing the runner.
+                    if token_owned.progress_age() > stall_limit {
+                        next = Instant::now() + interval;
+                        continue;
+                    }
+                    // Transient lock contention (another runner
+                    // stopped inside a write tx) must not latch a
+                    // healthy runner permanently: retry busy/locked
+                    // errors inside the lease window. Fencing and
+                    // other errors latch at once.
+                    let deadline = Instant::now() + Duration::from_secs(12);
+                    loop {
+                        match renew_runner(&conn, &token_owned) {
+                            Ok(()) => break,
+                            Err(e)
+                                if (e.contains("locked") || e.contains("busy"))
+                                    && Instant::now() < deadline
+                                    && !flag.load(std::sync::atomic::Ordering::SeqCst) =>
+                            {
+                                std::thread::sleep(Duration::from_millis(250));
+                            }
+                            Err(e) => return Err(e),
+                        }
+                    }
+                    next = Instant::now() + interval;
                 }
                 Ok::<(), String>(())
             }));
@@ -13061,9 +14761,20 @@ pub fn run_jobs(
     // Heartbeat lease: a side connection refreshes the
     // lease while this runner works, so concurrent recovery can
     // tell a live runner from a crashed one without trusting PIDs.
+    // Renewal requires recent progress (fencing checks tick it):
+    // the stall limit exceeds every legitimate single blocking
+    // wait — provider timeout, approval prompt TTL, task
+    // deadline — plus margin, so only a genuinely hung runner
+    // stops renewing and lets its lease lapse for recovery.
+    let stall_limit = config
+        .deadline()
+        .max(Duration::from_secs(config.approval_ttl_secs()))
+        .max(config.timeout())
+        + Duration::from_secs(300);
     let _heartbeat = RunnerHeartbeat::spawn(
         state_path,
         store.runner_token.as_ref().ok_or("missing runner token")?,
+        stall_limit,
     );
     store.recover(&config.team.name)?;
     let mut report = RunReport::default();
@@ -13474,6 +15185,18 @@ Previous agent result:
                     ));
                     break;
                 }
+                if config.is_dangerous(job.prompt(), job.flagged_dangerous())
+                    && !options.approve_dangerous
+                    && !task_approval_live(&store, &fingerprint, &jkey)?
+                {
+                    report.jobs_denied += 1;
+                    job_ok = false;
+                    progress(&format!(
+                        "denied: task {} approval expired during the run;                          no further provider calls or tool effects, fresh approval required",
+                        job.id()
+                    ));
+                    break;
+                }
                 if job_started.elapsed() > config.deadline() {
                     store.audit(&AuditEvent::new(
                         config,
@@ -13624,9 +15347,29 @@ Previous agent result:
                 // per-task limit. Checked arithmetic: a reservation
                 // that cannot be represented never saturates into
                 // fitting under a huge cap (M1).
+                let reserve_micro_overflow = match pricing {
+                    Some(p) => {
+                        p.worst_case_micro_exact(
+                            estimate_input,
+                            cap_i64(per_task_limit),
+                            agent.reasoning_included(),
+                        ) > i64::MAX as i128
+                    }
+                    None => agent.price_micro_per_1k().is_some_and(|price| {
+                        price > 0
+                            && (price as i128
+                                * estimate_input
+                                    .checked_add(cap_i64(per_task_limit))
+                                    .unwrap_or(i64::MAX) as i128
+                                + 999)
+                                / 1000
+                                > i64::MAX as i128
+                    }),
+                };
                 let reserve_overflow = estimate_input
                     .checked_add(cap_i64(per_task_limit))
-                    .is_none();
+                    .is_none()
+                    || reserve_micro_overflow;
                 let reserve_tokens = estimate_input
                     .checked_add(cap_i64(per_task_limit))
                     .unwrap_or(i64::MAX);
@@ -13704,42 +15447,67 @@ Previous agent result:
                             {
                                 match status.as_str() {
                                     "completed" if !options.force_rerun => {
-                                        audit_tx(
-                                            &tx,
-                                            &AuditEvent::new(
-                                                config,
-                                                "agent_skipped",
-                                                &agent.name,
-                                                job,
-                                                "skipped",
-                                                output,
-                                                0,
-                                                0,
-                                                None,
-                                                Some(hash_short.clone()),
-                                                0,
-                                            ),
-                                            store.audit_key.as_deref(),
-                                        )?;
-                                        let counts: serde_json::Value =
-                                            serde_json::from_str(tool_turn)
-                                                .unwrap_or(serde_json::Value::Null);
-                                        let (turns, tools): (u64, u64) = tx.query_row(
+                                        if let Some(reason) = persistent_budget_block(
+                                            &tx, config, agent, &jkey, &skey,
+                                        )? {
+                                            audit_tx(
+                                                &tx,
+                                                &AuditEvent::new(
+                                                    config,
+                                                    "budget_stop",
+                                                    &agent.name,
+                                                    job,
+                                                    "budget_exceeded",
+                                                    &reason,
+                                                    0,
+                                                    0,
+                                                    None,
+                                                    Some(hash_short.clone()),
+                                                    0,
+                                                ),
+                                                store.audit_key.as_deref(),
+                                            )?;
+                                            gate = Some(StepGate::BudgetStop(reason));
+                                        } else {
+                                            audit_tx(
+                                                &tx,
+                                                &AuditEvent::new(
+                                                    config,
+                                                    "agent_skipped",
+                                                    &agent.name,
+                                                    job,
+                                                    "skipped",
+                                                    output,
+                                                    0,
+                                                    0,
+                                                    None,
+                                                    Some(hash_short.clone()),
+                                                    0,
+                                                ),
+                                                store.audit_key.as_deref(),
+                                            )?;
+                                            let counts: serde_json::Value =
+                                                serde_json::from_str(tool_turn)
+                                                    .unwrap_or(serde_json::Value::Null);
+                                            let (turns, tools): (u64, u64) = tx.query_row(
                                             "SELECT (SELECT COUNT(*) FROM reservations WHERE step_key=?1), \
                                              (SELECT COUNT(*) FROM tool_intents WHERE step_key=?1)",
                                             params![skey], |r| Ok((r.get::<_, i64>(0)? as u64, r.get::<_, i64>(1)? as u64)),
                                         ).map_err(|e| format!("completed step counts failed: {e}"))?;
-                                        gate = Some(StepGate::Reuse(
-                                            output.clone(),
-                                            counts
-                                                .get("turns_used")
-                                                .and_then(|v| v.as_u64())
-                                                .unwrap_or(job_turns.saturating_add(turns)),
-                                            counts
-                                                .get("tool_calls_used")
-                                                .and_then(|v| v.as_u64())
-                                                .unwrap_or(job_tool_calls.saturating_add(tools)),
-                                        ));
+                                            gate = Some(StepGate::Reuse(
+                                                output.clone(),
+                                                counts
+                                                    .get("turns_used")
+                                                    .and_then(|v| v.as_u64())
+                                                    .unwrap_or(job_turns.saturating_add(turns)),
+                                                counts
+                                                    .get("tool_calls_used")
+                                                    .and_then(|v| v.as_u64())
+                                                    .unwrap_or(
+                                                        job_tool_calls.saturating_add(tools),
+                                                    ),
+                                            ));
+                                        }
                                     }
                                     "unknown" => {
                                         audit_tx(
@@ -13879,7 +15647,19 @@ Previous agent result:
                                     // at most once (H8).
                                     let claimable =
                                         status != "started" || claim_runner == &runner_id;
-                                    if claimable {
+                                    if claimable
+                                        && persistent_budget_block(
+                                            &tx, config, agent, &jkey, &skey,
+                                        )?
+                                        .is_some()
+                                    {
+                                        gate = Some(StepGate::BudgetStop(
+                                            persistent_budget_block(
+                                                &tx, config, agent, &jkey, &skey,
+                                            )?
+                                            .unwrap_or_default(),
+                                        ));
+                                    } else if claimable {
                                         let changed = tx
                                             .execute(
                                                 "UPDATE steps SET status='started', \
@@ -14071,24 +15851,26 @@ Previous agent result:
                                     )
                                     .map_err(|e| format!("intent insert failed: {e}"))?;
                                         tx.execute(
-                                        "INSERT INTO reservations (step_key, job_key, agent, date, \
+                                            "INSERT INTO reservations (step_key, job_key, agent, \
+                                         agent_identity, date, \
                                          reserved_tokens, reserved_micro, status, pid, created_ts, \
                                          lease_expires_ts) \
-                                         VALUES (?1,?2,?3,?4,?5,?6,'reserved',?7,?8,?9)",
-                                        params![
-                                            skey,
-                                            jkey,
-                                            agent.name,
-                                            today,
-                                            reserve_tokens,
-                                            reserve_micro,
-                                            my_pid,
-                                            now_unix() as i64,
-                                            now_unix() as i64
-                                                + config.reservation_lease_secs() as i64
-                                        ],
-                                    )
-                                    .map_err(|e| format!("reservation insert failed: {e}"))?;
+                                         VALUES (?1,?2,?3,?4,?5,?6,?7,'reserved',?8,?9,?10)",
+                                            params![
+                                                skey,
+                                                jkey,
+                                                agent.name,
+                                                agent_identity(agent),
+                                                today,
+                                                reserve_tokens,
+                                                reserve_micro,
+                                                my_pid,
+                                                now_unix() as i64,
+                                                now_unix() as i64
+                                                    + config.reservation_lease_secs() as i64
+                                            ],
+                                        )
+                                        .map_err(|e| format!("reservation insert failed: {e}"))?;
                                         let reservation_id = tx.last_insert_rowid();
                                         audit_tx(
                                         &tx,
@@ -14978,6 +16760,29 @@ Previous agent result:
                         continue;
                     }
                 };
+                // Split-secret across calls: halves in separate tool
+                // calls reconstruct by concatenation; refuse the batch.
+                {
+                    let joined: String = reply
+                        .tool_calls
+                        .iter()
+                        .map(|c| c.arguments.to_string())
+                        .collect();
+                    let secrets = configured_secrets(config, store.audit_key.as_deref());
+                    if secrets
+                        .iter()
+                        .any(|secret| text_contains_secret_forms(&joined, secret))
+                    {
+                        for call in &reply.tool_calls {
+                            job_tool_calls += 1;
+                            messages.push(ChatMessage::tool_result(
+                                &call.id,
+                                "error: tool calls echo a configured credential; refused",
+                            ));
+                        }
+                        continue;
+                    }
+                }
                 let mut approval_pending = false;
                 for call in &reply.tool_calls {
                     if store.is_cancelled(job.id(), &jkey)? {
@@ -14999,6 +16804,19 @@ Previous agent result:
                         // receiving this stale result).
                         messages.push(ChatMessage::tool_result(&call.id, &stored));
                         continue;
+                    }
+                    if config.is_dangerous(job.prompt(), job.flagged_dangerous())
+                        && !options.approve_dangerous
+                        && !task_approval_live(&store, &fingerprint, &jkey)?
+                    {
+                        report.jobs_denied += 1;
+                        job_ok = false;
+                        approval_pending = true;
+                        progress(&format!(
+                            "denied: task {} approval expired during the run;                              no tool effect admitted, fresh approval required",
+                            job.id()
+                        ));
+                        break;
                     }
                     job_tool_calls += 1;
                     match execute_tool(
@@ -15162,6 +16980,21 @@ Previous agent result:
 /// a valid single-use approval (recorded, interactive, or operator
 /// pre-approval for the run). Otherwise records a pending approval for
 /// the operator CLI and returns false.
+/// Live dangerous-task approval for this exact action, rechecked at
+/// every admission point (provider turn, tool effect): an approval
+/// consumed at the gate authorizes nothing after its TTL passes,
+/// even inside one long run.
+fn task_approval_live(store: &Store, fingerprint: &str, jkey: &str) -> Result<bool, String> {
+    store
+        .conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM task_intents ti              JOIN approvals a ON a.id=ti.approval_id              WHERE ti.action_hash=?1 AND ti.job_key=?2 AND ti.status='started'                AND a.expires_ts > ?3)",
+            params![fingerprint, jkey, effective_now(&store.conn)],
+            |r| r.get(0),
+        )
+        .map_err(|e| format!("task approval liveness lookup failed: {e}"))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn approve_dangerous(
     store: &mut Store,
@@ -15204,7 +17037,7 @@ fn approve_dangerous(
          JOIN approvals a ON a.id=ti.approval_id \
          WHERE ti.action_hash=?1 AND ti.job_key=?2 AND ti.status='started' \
            AND a.expires_ts > ?3)",
-            params![jkey, ekey, now_unix() as i64],
+            params![jkey, ekey, effective_now(&store.conn)],
             |r| r.get(0),
         )
         .map_err(|e| format!("task intent lookup failed: {e}"))?;
@@ -15222,7 +17055,7 @@ fn approve_dangerous(
                AND NOT EXISTS (SELECT 1 FROM approvals a \
                                WHERE a.id=task_intents.approval_id \
                                  AND a.expires_ts > ?3)",
-                params![jkey, ekey, now_unix() as i64],
+                params![jkey, ekey, effective_now(&tx)],
             )
             .map_err(|e| format!("task intent expiry failed: {e}"))?;
         if closed > 0 {
@@ -15238,7 +17071,8 @@ fn approve_dangerous(
     store.export_audit()?;
     let consumed = {
         let tx = begin_runner_tx(&mut store.conn, &store.runner_token)?;
-        let now = now_unix() as i64;
+        bump_clock_high_water(&tx);
+        let now = effective_now(&tx);
         let approved_id: Option<i64> = tx
             .query_row(
                 "SELECT id FROM approvals WHERE action_hash=?1 AND status='approved' \
@@ -15293,7 +17127,8 @@ fn approve_dangerous(
     }
     let approval_id = {
         let tx = begin_runner_tx(&mut store.conn, &store.runner_token)?;
-        let now = now_unix() as i64;
+        bump_clock_high_water(&tx);
+        let now = effective_now(&tx);
         let existing: Option<i64> = tx
             .query_row(
                 "SELECT id FROM approvals WHERE action_hash=?1 AND status='pending' \
@@ -15386,7 +17221,7 @@ fn approve_dangerous(
                     "UPDATE approvals SET status='used', decided_ts=?1, \
                      operator_uid=?2, consumed_by_uid=?2 \
                      WHERE id=?3 AND status='pending' AND expires_ts > ?1",
-                    params![now_unix() as i64, current_uid() as i64, approval_id],
+                    params![effective_now(&tx), current_uid() as i64, approval_id],
                 )
                 .map_err(|e| format!("approval consume failed: {e}"))?;
             if changed != 1 {
@@ -15482,7 +17317,7 @@ mod tests {
             BEGIN SELECT RAISE(ABORT,'injected heartbeat error'); END;",
             )
             .unwrap();
-        let heartbeat = RunnerHeartbeat::spawn(&state, &token);
+        let heartbeat = RunnerHeartbeat::spawn(&state, &token, Duration::from_secs(3600));
         let deadline = Instant::now() + Duration::from_secs(8);
         while !token
             .heartbeat_failed
@@ -15504,6 +17339,78 @@ mod tests {
             .err()
             .unwrap()
             .contains("background heartbeat failed"));
+        drop(heartbeat);
+    }
+
+    #[test]
+    fn fencing_heartbeat_stops_renewing_without_progress() {
+        let (state, log) = fresh("fencing-heartbeat-stall");
+        let mut store = Store::open(&state, &log, None).unwrap();
+        store.acquire_runner_lock("stall").unwrap();
+        let token = store.runner_token.clone().unwrap();
+        // Shorten the lease so a renewal would be visible at once.
+        let short_lease = now_unix() as i64 + 1;
+        store
+            .conn
+            .execute(
+                "UPDATE runners SET lease_expires_ts=?1 WHERE runner_id='stall'",
+                params![short_lease],
+            )
+            .unwrap();
+        // No progress ticks after registration: with a 50 ms stall
+        // limit the heartbeat must not renew, and the lease lapses.
+        let heartbeat = RunnerHeartbeat::spawn_with_interval(
+            &state,
+            &token,
+            Duration::from_millis(50),
+            Duration::from_millis(50),
+        );
+        std::thread::sleep(Duration::from_millis(1300));
+        let lease: i64 = store
+            .conn
+            .query_row(
+                "SELECT lease_expires_ts FROM runners WHERE runner_id='stall'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(lease, short_lease, "stalled heartbeat renewed the lease");
+        drop(heartbeat);
+    }
+
+    #[test]
+    fn fencing_heartbeat_renews_while_progress_ticks() {
+        let (state, log) = fresh("fencing-heartbeat-progress");
+        let mut store = Store::open(&state, &log, None).unwrap();
+        store.acquire_runner_lock("progress").unwrap();
+        let token = store.runner_token.clone().unwrap();
+        let short_lease = now_unix() as i64 + 2;
+        store
+            .conn
+            .execute(
+                "UPDATE runners SET lease_expires_ts=?1 WHERE runner_id='progress'",
+                params![short_lease],
+            )
+            .unwrap();
+        let heartbeat = RunnerHeartbeat::spawn_with_interval(
+            &state,
+            &token,
+            Duration::from_millis(500),
+            Duration::from_millis(50),
+        );
+        for _ in 0..10 {
+            token.tick_progress();
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let lease: i64 = store
+            .conn
+            .query_row(
+                "SELECT lease_expires_ts FROM runners WHERE runner_id='progress'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(lease > short_lease, "progressing heartbeat did not renew");
         drop(heartbeat);
     }
 
@@ -15816,7 +17723,7 @@ price_per_1k_tokens_usd = 0.001
                 "task_finished"
             ]
         );
-        assert!(entries.iter().all(|e| e.hash_alg == "sha256"));
+        assert!(entries.iter().all(|e| e.hash_alg == "sha256-v2"));
         let verified = verify_log(&log, Some(&state), None).expect("verify");
         assert_eq!(verified.entries, 8);
         assert_eq!(verified.last_seq, 8);

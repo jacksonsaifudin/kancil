@@ -79,7 +79,7 @@ fn h14_nullable_unique_generated_id_refused() {
         &dir.join("state.db"),
         "ALTER TABLE reservations RENAME TO reservations_old; \
          CREATE TABLE reservations (id INTEGER UNIQUE, step_key TEXT, job_key TEXT, \
-         agent TEXT, date TEXT, reserved_tokens INTEGER, reserved_micro INTEGER, \
+         agent TEXT, agent_identity TEXT, date TEXT, reserved_tokens INTEGER, reserved_micro INTEGER, \
          settled_tokens INTEGER, settled_micro INTEGER, estimated INTEGER, \
          status TEXT, pid INTEGER, created_ts INTEGER, settled_ts INTEGER, lease_expires_ts INTEGER, call_started_ts INTEGER, resolved_reason TEXT, resolved_by TEXT); \
          INSERT INTO reservations SELECT * FROM reservations_old; \

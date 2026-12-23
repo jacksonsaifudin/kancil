@@ -93,7 +93,7 @@ fn h14_integer_primary_key_desc_refused() {
         &dir.join("state.db"),
         "ALTER TABLE reservations RENAME TO reservations_old; \
          CREATE TABLE reservations (id INTEGER PRIMARY KEY DESC, step_key TEXT, job_key TEXT, \
-         agent TEXT, date TEXT, reserved_tokens INTEGER, reserved_micro INTEGER, \
+         agent TEXT, agent_identity TEXT, date TEXT, reserved_tokens INTEGER, reserved_micro INTEGER, \
          settled_tokens INTEGER, settled_micro INTEGER, estimated INTEGER, \
          status TEXT, pid INTEGER, created_ts INTEGER, settled_ts INTEGER, \
          lease_expires_ts INTEGER, call_started_ts INTEGER, resolved_reason TEXT, resolved_by TEXT); \
@@ -601,7 +601,7 @@ fn mixed_key_backup_refused_not_false_success() {
     )
     .unwrap_err();
     assert!(
-        err.contains("mixed-key") || err.contains("chain verification"),
+        err.contains("mixed-key") || err.contains("chain verification") || err.contains("forged"),
         "{err}"
     );
     assert!(
