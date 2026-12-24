@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<title>Kancil Preflight report — LoopCart (fictional sample)</title>
+<style>
+:root{color-scheme:light}
+*{box-sizing:border-box}
+body{margin:0;padding:2rem 1rem;background:#f6f7f9;color:#1c2430;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;line-height:1.55}
+main{max-width:880px;margin:0 auto;background:#fff;border:1px solid #dde2ea;border-radius:12px;padding:2rem}
+h1{font-size:1.5rem;margin:0 0 1rem}
+h2{font-size:1.1rem;margin:1.8rem 0 .6rem;border-bottom:1px solid #e6eaf0;padding-bottom:.3rem}
+.sample{background:#fff7e0;border:1px solid #ecd27a;border-radius:8px;padding:.7rem 1rem}
+table{border-collapse:collapse;width:100%;margin:.6rem 0;font-size:.92rem}
+th,td{border:1px solid #dde2ea;padding:.45rem .6rem;text-align:left;vertical-align:top}
+th{background:#f0f3f8}
+.meta th{width:180px}
+.badge{display:inline-block;padding:.1rem .6rem;border-radius:999px;font-weight:600;font-size:.85rem}
+.ready{background:#e2f4e5;color:#17652a}
+.fixes{background:#fff1cf;color:#7a5600}
+.hold{background:#fde3e0;color:#8f1d12}
+.sev{font-weight:700;white-space:nowrap}
+.p0{color:#b3261e}.p1{color:#b26a00}.p2{color:#4c5a6a}
+.disclaimer{color:#4c5a6a;font-size:.9rem}td,th{overflow-wrap:anywhere}
+.scroll{overflow-x:auto}.findings{table-layout:fixed;min-width:760px}.findings th:nth-child(1){width:7%}.findings th:nth-child(2){width:9%}.findings th:nth-child(3){width:17%}.findings th:nth-child(4){width:23%}.findings th:nth-child(5){width:18%}.findings th:nth-child(6){width:17%}.findings th:nth-child(7){width:9%}@media print{.scroll{overflow:visible}.findings{min-width:0;font-size:.8rem}}
+@media print{body{background:#fff;padding:0}main{border:none}h2{break-after:avoid}tr{break-inside:avoid}}@page{size:A4 landscape;margin:12mm}
+</style>
+</head>
+<body>
+<main>
+<h1>Kancil Preflight report — LoopCart (fictional sample)</h1>
+<p class="sample"><strong>Sample report.</strong> The application, findings, and results below are fictional and shown only to illustrate the report format.</p>
+<table class="meta">
+<tr><th>Application</th><td>LoopCart (fictional sample)</td></tr>
+<tr><th>Environment</th><td>staging (test payments)</td></tr>
+<tr><th>Build</th><td>staging build 2026.12.24-2</td></tr>
+<tr><th>Date</th><td>2026-12-24</td></tr>
+<tr><th>Verdict</th><td><span class="badge fixes">Ready after fixes</span></td></tr>
+</table>
+<h2>Checked scope</h2>
+<table>
+<thead><tr><th>Area</th><th>Status</th><th>Note</th></tr></thead>
+<tbody>
+<tr><td>Auth and tenant isolation</td><td>Partially tested</td><td>Two-account cross-tenant read checks in staging; write paths not retested in this sample.</td></tr>
+<tr><td>Payments and webhooks</td><td>Tested</td><td>Test-mode checkout, duplicate webhook delivery, refund path.</td></tr>
+<tr><td>Agents, tools, and MCP</td><td>Tested</td><td>MCP config pinning, approval gates, budget caps.</td></tr>
+<tr><td>Data loss and recovery</td><td>Partially tested</td><td>Backup schedule reviewed; restore not rehearsed in this sample.</td></tr>
+<tr><td>Secrets and deployment</td><td>Tested</td><td>Bundle and repo secret scan; staging/live key separation.</td></tr>
+<tr><td>Webhooks and integrations</td><td>Partially tested</td><td>Payment webhook only; other integrations not reviewed in this sample.</td></tr>
+<tr><td>Launch and recovery</td><td>Partially tested</td><td>Alerts and rollback not rehearsed in this sample.</td></tr>
+</tbody>
+</table>
+<h2>Summary</h2>
+<p>LoopCart is a small subscription shop with an AI support agent, built quickly and close to launch. The core flows work, but four issues would have hurt on day one: any signed-in user could read every customer&#39;s orders, a replayed payment webhook granted credits twice, the agent&#39;s MCP server was unpinned, and the agent had no spend cap. All four were fixed and retested in staging. This verdict is bound to the staging build above, not a production approval: launch is reasonable once the fixes are deployed to production with the order below and the production checks pass. Four fixes were made in this fictional sample, which is Premium scope; the standard package covers up to three agreed fixes.</p>
+<h2>Top risks</h2>
+<ol>
+<li>Cross-tenant order exposure: names, emails, and totals of every customer readable by any signed-in user (F-01).</li>
+<li>Duplicate fulfillment: replayed payment webhooks grant subscription credits more than once (F-02).</li>
+<li>Unbounded agent cost: no per-run or per-user budget cap, so a loop or hostile user can burn the model budget (F-04).</li>
+</ol>
+<h2>Findings</h2>
+<div class="scroll"><table class="findings">
+<thead><tr><th>ID</th><th>Severity</th><th>Finding</th><th>Evidence</th><th>Impact</th><th>Fix</th><th>Status</th></tr></thead>
+<tbody>
+<tr><td>F-01</td><td class="sev p0">P0</td><td>Orders table policy allows any signed-in user to read all orders</td><td>Row-level security was enabled, but the select policy on orders was effectively &#39;true&#39; for authenticated users. A second test account listed the first account&#39;s orders, including customer email and total.</td><td>Any customer account can harvest every other customer&#39;s order history. This is a privacy incident waiting for the first curious user.</td><td>Scope the policy to the owning tenant (for example, tenant_id = the caller&#39;s tenant claim) on select, insert, update, and delete; add a cross-tenant regression test with two test accounts.</td><td>Fixed — retest passed</td></tr>
+<tr><td>F-02</td><td class="sev p0">P0</td><td>Payment webhook is not idempotent: replay grants credits twice</td><td>Signature verification against the raw body was correct, but the handler never recorded processed event IDs. Delivering the same checkout-completed event twice in test mode added subscription credits twice.</td><td>Normal provider retries (or a deliberate replay) create free credits and corrupt billing state; refunds then no longer reconcile.</td><td>Store each processed event ID with a unique constraint and skip already-processed events; drive fulfillment from server-side payment state only.</td><td>Fixed — retest passed</td></tr>
+<tr><td>F-03</td><td class="sev p1">P1</td><td>Agent MCP server is unpinned (latest on every start)</td><td>The agent config started its file/tools MCP server with an unpinned &#39;latest&#39; package reference and no lockfile, so the code that runs can change without a deploy or review.</td><td>A compromised or breaking upstream release silently gains the agent&#39;s tool permissions in production.</td><td>Pin the exact version, commit a lockfile with hashes, and review version bumps like dependency updates.</td><td>Fixed — retest passed</td></tr>
+<tr><td>F-04</td><td class="sev p1">P1</td><td>No budget cap on the support agent (per run, per user, or per day)</td><td>The agent loop had a step limit but no spend limit; retrying a failing tool call kept consuming model tokens, and nothing stopped one user from starting unlimited runs.</td><td>A loop, a bug, or one hostile user can exhaust the monthly model budget and take the support agent down for everyone.</td><td>Enforce server-side caps per run, per user, and per day, counting retries; stop the run and log it when a cap is hit. Require human approval for send/publish/delete tools.</td><td>Fixed — retest passed</td></tr>
+</tbody>
+</table></div>
+<h2>Before / after retest</h2>
+<table>
+<thead><tr><th>Finding</th><th>Before</th><th>After</th></tr></thead>
+<tbody>
+<tr><td>F-01</td><td>Second test account listed first account&#39;s orders (email + total visible).</td><td>Same request returns zero rows; own orders still list normally.</td></tr>
+<tr><td>F-02</td><td>Same checkout event delivered twice granted credits twice.</td><td>Second delivery is acknowledged and skipped; credits granted once.</td></tr>
+<tr><td>F-03</td><td>MCP server resolved to &#39;latest&#39; at every start; no lockfile.</td><td>Exact version pinned with a committed lockfile; agent starts on the pinned build.</td></tr>
+<tr><td>F-04</td><td>Retrying agent run consumed tokens with no spend stop.</td><td>Run stops at the per-run cap and is logged; per-user daily cap blocks further runs.</td></tr>
+</tbody>
+</table>
+<h2>Recommended launch order</h2>
+<ol>
+<li>Deploy the F-01 policy fix first and re-run the two-account cross-tenant check on the production build.</li>
+<li>Deploy the F-02 idempotency fix, then send one test-mode payment end to end (pay, entitlement, refund, access change).</li>
+<li>Ship the pinned MCP config (F-03) and budget caps (F-04) together; watch agent spend and audit logs for the first day.</li>
+<li>Rehearse a database restore into a scratch environment and record the date before opening sign-ups.</li>
+<li>Enable error and uptime alerts, confirm the rollback step, then open sign-ups.</li>
+</ol>
+<h2>Retest</h2>
+<ul>
+<li><strong>Scope:</strong> One retest round in staging: cross-tenant order reads (F-01), duplicate webhook delivery (F-02), pinned MCP startup (F-03), and budget-cap stop behavior (F-04).</li>
+<li><strong>Result:</strong> All four fixes verified in staging. Production still needs the deploy order above; no production data was touched during the review.</li>
+<li><strong>Retested build:</strong> staging build 2026.12.24-2; findings observed on staging build 2026.12.24-1 (staging (test payments), 2026-12-24)</li>
+</ul>
+<h2>Disclaimer</h2>
+<p class="disclaimer">This is a focused pre-launch audit of the scope listed above. It is not a penetration test, not a compliance certification, and not a guarantee that the application is free of vulnerabilities. Findings are based on the access and evidence available during the review; areas outside the stated scope were not checked.</p>
+</main>
+</body>
+</html>

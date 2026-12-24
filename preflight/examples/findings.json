@@ -1,0 +1,126 @@
+{
+  "app_name": "LoopCart (fictional sample)",
+  "sample": true,
+  "environment": "staging (test payments)",
+  "date": "2026-12-24",
+  "scope": [
+    {
+      "area": "Auth and tenant isolation",
+      "status": "partially-tested",
+      "note": "Two-account cross-tenant read checks in staging; write paths not retested in this sample."
+    },
+    {
+      "area": "Payments and webhooks",
+      "status": "tested",
+      "note": "Test-mode checkout, duplicate webhook delivery, refund path."
+    },
+    {
+      "area": "Agents, tools, and MCP",
+      "status": "tested",
+      "note": "MCP config pinning, approval gates, budget caps."
+    },
+    {
+      "area": "Data loss and recovery",
+      "status": "partially-tested",
+      "note": "Backup schedule reviewed; restore not rehearsed in this sample."
+    },
+    {
+      "area": "Secrets and deployment",
+      "status": "tested",
+      "note": "Bundle and repo secret scan; staging/live key separation."
+    },
+    {
+      "area": "Webhooks and integrations",
+      "status": "partially-tested",
+      "note": "Payment webhook only; other integrations not reviewed in this sample."
+    },
+    {
+      "area": "Launch and recovery",
+      "status": "partially-tested",
+      "note": "Alerts and rollback not rehearsed in this sample."
+    }
+  ],
+  "status": "Ready after fixes",
+  "summary": "LoopCart is a small subscription shop with an AI support agent, built quickly and close to launch. The core flows work, but four issues would have hurt on day one: any signed-in user could read every customer's orders, a replayed payment webhook granted credits twice, the agent's MCP server was unpinned, and the agent had no spend cap. All four were fixed and retested in staging. This verdict is bound to the staging build above, not a production approval: launch is reasonable once the fixes are deployed to production with the order below and the production checks pass. Four fixes were made in this fictional sample, which is Premium scope; the standard package covers up to three agreed fixes.",
+  "top_risks": [
+    "Cross-tenant order exposure: names, emails, and totals of every customer readable by any signed-in user (F-01).",
+    "Duplicate fulfillment: replayed payment webhooks grant subscription credits more than once (F-02).",
+    "Unbounded agent cost: no per-run or per-user budget cap, so a loop or hostile user can burn the model budget (F-04)."
+  ],
+  "findings": [
+    {
+      "id": "F-01",
+      "severity": "P0",
+      "title": "Orders table policy allows any signed-in user to read all orders",
+      "evidence": "Row-level security was enabled, but the select policy on orders was effectively 'true' for authenticated users. A second test account listed the first account's orders, including customer email and total.",
+      "impact": "Any customer account can harvest every other customer's order history. This is a privacy incident waiting for the first curious user.",
+      "fix": "Scope the policy to the owning tenant (for example, tenant_id = the caller's tenant claim) on select, insert, update, and delete; add a cross-tenant regression test with two test accounts.",
+      "status": "fixed-retest-passed"
+    },
+    {
+      "id": "F-02",
+      "severity": "P0",
+      "title": "Payment webhook is not idempotent: replay grants credits twice",
+      "evidence": "Signature verification against the raw body was correct, but the handler never recorded processed event IDs. Delivering the same checkout-completed event twice in test mode added subscription credits twice.",
+      "impact": "Normal provider retries (or a deliberate replay) create free credits and corrupt billing state; refunds then no longer reconcile.",
+      "fix": "Store each processed event ID with a unique constraint and skip already-processed events; drive fulfillment from server-side payment state only.",
+      "status": "fixed-retest-passed"
+    },
+    {
+      "id": "F-03",
+      "severity": "P1",
+      "title": "Agent MCP server is unpinned (latest on every start)",
+      "evidence": "The agent config started its file/tools MCP server with an unpinned 'latest' package reference and no lockfile, so the code that runs can change without a deploy or review.",
+      "impact": "A compromised or breaking upstream release silently gains the agent's tool permissions in production.",
+      "fix": "Pin the exact version, commit a lockfile with hashes, and review version bumps like dependency updates.",
+      "status": "fixed-retest-passed"
+    },
+    {
+      "id": "F-04",
+      "severity": "P1",
+      "title": "No budget cap on the support agent (per run, per user, or per day)",
+      "evidence": "The agent loop had a step limit but no spend limit; retrying a failing tool call kept consuming model tokens, and nothing stopped one user from starting unlimited runs.",
+      "impact": "A loop, a bug, or one hostile user can exhaust the monthly model budget and take the support agent down for everyone.",
+      "fix": "Enforce server-side caps per run, per user, and per day, counting retries; stop the run and log it when a cap is hit. Require human approval for send/publish/delete tools.",
+      "status": "fixed-retest-passed"
+    }
+  ],
+  "before_after": [
+    {
+      "finding": "F-01",
+      "before": "Second test account listed first account's orders (email + total visible).",
+      "after": "Same request returns zero rows; own orders still list normally."
+    },
+    {
+      "finding": "F-02",
+      "before": "Same checkout event delivered twice granted credits twice.",
+      "after": "Second delivery is acknowledged and skipped; credits granted once."
+    },
+    {
+      "finding": "F-03",
+      "before": "MCP server resolved to 'latest' at every start; no lockfile.",
+      "after": "Exact version pinned with a committed lockfile; agent starts on the pinned build."
+    },
+    {
+      "finding": "F-04",
+      "before": "Retrying agent run consumed tokens with no spend stop.",
+      "after": "Run stops at the per-run cap and is logged; per-user daily cap blocks further runs."
+    }
+  ],
+  "launch_order": [
+    "Deploy the F-01 policy fix first and re-run the two-account cross-tenant check on the production build.",
+    "Deploy the F-02 idempotency fix, then send one test-mode payment end to end (pay, entitlement, refund, access change).",
+    "Ship the pinned MCP config (F-03) and budget caps (F-04) together; watch agent spend and audit logs for the first day.",
+    "Rehearse a database restore into a scratch environment and record the date before opening sign-ups.",
+    "Enable error and uptime alerts, confirm the rollback step, then open sign-ups."
+  ],
+  "retest": {
+    "scope": "One retest round in staging: cross-tenant order reads (F-01), duplicate webhook delivery (F-02), pinned MCP startup (F-03), and budget-cap stop behavior (F-04).",
+    "result": "All four fixes verified in staging. Production still needs the deploy order above; no production data was touched during the review.",
+    "build": "staging build 2026.12.24-2",
+    "audited_build": "staging build 2026.12.24-1",
+    "environment": "staging (test payments)",
+    "date": "2026-12-24"
+  },
+  "build": "staging build 2026.12.24-2"
+}

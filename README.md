@@ -255,6 +255,23 @@ bash scripts/release.sh   # size gate + checksum
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for ground rules.
 
+## The Kancil family
+
+Three pieces, one idea: agents and AI-built apps should not be able to
+surprise you with a bill, a changed tool, or a leaky launch.
+
+- **Kancil** (this repo) — the runtime: hard budget caps, no double
+  spending after a crash, approvals bound to the exact action, and a
+  tamper-evident audit log.
+- **[Kancil Guard](https://github.com/jacksonsaifudin/kancil-guard)** —
+  change control for skills and MCP configs: scan locally, pin what you
+  approved in a signed `skills.lock`, and get an alarm on drift.
+- **[Kancil Preflight](preflight/README.md)** — a pre-launch audit for
+  AI-built apps and agents: tenant isolation, payment webhooks, secrets,
+  MCP permissions, and spend caps, with a [checklist](preflight/CHECKLIST.md),
+  a [sample report](preflight/examples/sample-report.md), and a small
+  [report generator](preflight/generator/README.md).
+
 ## License
 
 Apache-2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).

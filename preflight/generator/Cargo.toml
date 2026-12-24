@@ -1,0 +1,8 @@
+[package]
+name = "kancil-preflight-report"
+version = "0.1.0"
+edition = "2021"
+description = "Turn Kancil Preflight findings JSON into a Markdown and standalone HTML report"
+license = "Apache-2.0"
+
+[dependencies]
