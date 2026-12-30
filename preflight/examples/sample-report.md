@@ -2,6 +2,13 @@
 
 > **Sample report.** The application, findings, and results below are fictional and shown only to illustrate the report format.
 
+> **Plain terms:** P0 means fix before launch, P1 means fix before or
+> immediately after launch, and P2 means worth fixing before it bites
+> later. A tenant is one separate customer or account inside the same
+> app, a webhook is an automatic message between systems (for example
+> a payment notification), and a rollback is the way back to the
+> previous version if a release goes wrong.
+
 | | |
 | --- | --- |
 | **Application** | LoopCart (fictional sample) |

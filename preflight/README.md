@@ -24,6 +24,14 @@ teratas, tabel temuan P0/P1/P2 dengan bukti, dampak, dan perbaikan, urutan rilis
 yang disarankan, dan hasil retest (paket Audit + Patch + Retest).
 Contohnya (aplikasi fiktif) ada di [examples/sample-report.md](examples/sample-report.md).
 
+Istilahnya, dengan bahasa polos: **P0** = perbaiki sebelum rilis,
+**P1** = perbaiki sebelum atau segera sesudah rilis, **P2** = layak
+diperbaiki sebelum menggigit nanti; **tenant** adalah satu pelanggan
+atau akun terpisah di aplikasi yang sama, **webhook** adalah pesan
+otomatis antar-sistem (misalnya pemberitahuan pembayaran), dan
+**rollback** adalah jalan kembali ke versi sebelumnya bila rilis
+bermasalah.
+
 ### Paket dan harga
 
 | Paket | Harga | Isi |
@@ -74,6 +82,14 @@ an evidence appendix: per-area tested/partially-tested/not-applicable status,
 the top three risks, a P0/P1/P2 findings table with evidence, impact, and fix
 for each item, a recommended launch order, and retest results (Audit + Patch + Retest package). See the fictional example in
 [examples/sample-report.md](examples/sample-report.md).
+
+In plain terms: **P0** means fix before launch, **P1** means fix
+before or immediately after launch, and **P2** means worth fixing
+before it bites later; a **tenant** is one separate customer or
+account inside the same app, a **webhook** is an automatic message
+between systems (for example a payment notification), and a
+**rollback** is the way back to the previous version if a release
+goes wrong.
 
 ### Packages
 
