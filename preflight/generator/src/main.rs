@@ -1503,6 +1503,14 @@ fn render_markdown(report: &Report) -> String {
              fictional and shown only to illustrate the report format.\n\n",
         );
     }
+    s.push_str(
+        "> **Plain terms:** P0 means fix before launch, P1 means fix before or\n\
+         > immediately after launch, and P2 means worth fixing before it bites\n\
+         > later. A tenant is one separate customer or account inside the same\n\
+         > app, a webhook is an automatic message between systems (for example\n\
+         > a payment notification), and a rollback is the way back to the\n\
+         > previous version if a release goes wrong.\n\n",
+    );
     s.push_str(&format!(
         "| | |\n| --- | --- |\n| **Application** | {} |\n| **Environment** | {} |\n| **Build** | {} |\n| **Date** | {} |\n| **Verdict** | **{}** |\n\n",
         md_cell(&report.app_name),
@@ -1651,6 +1659,14 @@ fn render_html(report: &Report) -> String {
              and results below are fictional and shown only to illustrate the report format.</p>\n",
         );
     }
+    s.push_str(
+        "<p><strong>Plain terms:</strong> P0 means fix before launch, P1 means fix \
+         before or immediately after launch, and P2 means worth fixing before it bites \
+         later. A tenant is one separate customer or account inside the same app, a \
+         webhook is an automatic message between systems (for example a payment \
+         notification), and a rollback is the way back to the previous version if a \
+         release goes wrong.</p>\n",
+    );
     s.push_str(&format!(
         "<table class=\"meta\">\n\
          <tr><th>Application</th><td>{}</td></tr>\n\

@@ -1218,6 +1218,23 @@ fn render_no_sample_notice_by_default() {
 }
 
 #[test]
+fn render_plain_terms_both_formats() {
+    // Every report, sample or not, explains P0/P1/P2, tenant, webhook,
+    // and rollback in plain language for a non-technical owner.
+    let r = ok(&base());
+    let md = render_markdown(&r);
+    assert!(md.contains("**Plain terms:** P0 means fix before launch"));
+    assert!(md.contains("A tenant is one separate customer"));
+    assert!(md.contains("a webhook is an automatic message"));
+    assert!(md.contains("a rollback is the way back"));
+    let html = render_html(&r);
+    assert!(html.contains("<strong>Plain terms:</strong> P0 means fix before launch"));
+    assert!(html.contains("A tenant is one separate customer"));
+    assert!(html.contains("a webhook is an automatic message"));
+    assert!(html.contains("a rollback is the way back"));
+}
+
+#[test]
 fn render_empty_findings_ready() {
     let j = r#"{"app_name":"A","environment":"s","build":"b1","date":"2026-12-24","scope":[{"area":"Auth","status":"tested","note":"n"}],"status":"Ready","summary":"Clean.","top_risks":[],"findings":[],"launch_order":["Launch."],"retest":{"scope":"None.","result":"N/A."}}"#;
     let r = ok(j);
